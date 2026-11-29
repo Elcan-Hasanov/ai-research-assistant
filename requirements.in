@@ -13,3 +13,4 @@ sentence-transformers
 pgvector
 anthropic
 jinja2
+httpx

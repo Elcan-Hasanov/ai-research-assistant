@@ -57,6 +57,7 @@ httpcore==1.0.9
     # via httpx
 httpx==0.28.1
     # via
+    #   -r requirements.in
     #   anthropic
     #   huggingface-hub
 huggingface-hub==1.26.0
@@ -167,12 +168,14 @@ typer==0.27.1
 typing-extensions==4.16.0
     # via
     #   anthropic
+    #   anyio
     #   beautifulsoup4
     #   fastapi
     #   huggingface-hub
     #   pydantic
     #   pydantic-core
     #   sentence-transformers
+    #   starlette
     #   torch
     #   typing-inspection
 typing-inspection==0.4.2

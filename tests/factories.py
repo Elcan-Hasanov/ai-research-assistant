@@ -4,6 +4,7 @@ All writes occur within the caller's active transaction and are rolled back
 when the test finishes.
 """
 
+import hashlib
 from datetime import datetime, timezone
 
 import asyncpg
@@ -12,6 +13,8 @@ import asyncpg
 DEFAULT_PUBLISHED_AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 FAKE_CONTENT_HASH = "0" * 64
+
+STORED_CONTENT = b"synthetic content stored by an earlier run"
 
 
 async def insert_article(
@@ -22,12 +25,13 @@ async def insert_article(
     authors: str = "A. Author, B. Author",
     categories: list[str] | None = None,
     published_at: datetime | None = None,
+    version: int | None = None,
 ) -> None:
     await conn.execute(
         """
         INSERT INTO articles
-            (arxiv_id, title, summary, authors, categories, published_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, NOW());
+            (arxiv_id, title, summary, authors, categories, published_at, version, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, NOW());
         """,
         arxiv_id,
         title,
@@ -35,6 +39,7 @@ async def insert_article(
         authors,
         categories if categories is not None else [],
         published_at if published_at is not None else DEFAULT_PUBLISHED_AT,
+        version,
     )
 
 
@@ -55,4 +60,26 @@ async def insert_embedding(
         model_name,
         content_hash,
         vector,
+    )
+
+
+async def insert_snapshot(
+    conn: asyncpg.Connection, arxiv_id: str, version: int, format: str
+) -> None:
+    """A stored unit, as an earlier run left it. Only its key matters to the tests."""
+    await conn.execute(
+        """
+        INSERT INTO article_snapshots (
+            arxiv_id, version, format, outcome, requested_url, final_url,
+            status_code, content, content_sha256, fetched_at
+        )
+        VALUES ($1, $2, $3, 'ok', 'https://export.arxiv.org/stored-earlier',
+                'https://export.arxiv.org/stored-earlier', 200, $4, $5, $6);
+        """,
+        arxiv_id,
+        version,
+        format,
+        STORED_CONTENT,
+        hashlib.sha256(STORED_CONTENT).hexdigest(),
+        datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc),
     )

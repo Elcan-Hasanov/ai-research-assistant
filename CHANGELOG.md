@@ -12,6 +12,69 @@ behind a release, with the measurements that settled them, are in
 
 ## [Unreleased]
 
+The first part of v5.0: the raw full text of a sample of the corpus, fetched
+from arXiv by version and kept as arXiv served it. The decisions behind it
+are in [`docs/decisions/v5.0.md`](docs/decisions/v5.0.md).
+
+### Added
+
+- `scripts/fetch_fulltext.py`: fetches the HTML, PDF and e-print source of a
+  reproducible sample — 100 articles drawn with a fixed seed, plus the
+  known-item targets the draw did not pick — from `export.arxiv.org`, at each
+  article's versioned address, and stores arXiv's answer for every unit.
+  Running it again fetches only the units no stored row holds. `--plan` says
+  what a run would request, without network or writes
+- `indexing/acquisition_policy.py`: the rules of acquisition, without I/O —
+  which articles, which of their units are missing, what an answer from arXiv
+  means, and how long to wait before trying a unit again
+- `indexing/acquisition_fetcher.py`: `PoliteGate`, the one schedule every
+  request of a run goes through (one at a time, at least three seconds
+  between starts, none before a `Retry-After` has passed); `Fetcher`, which
+  requests units and API entries through it; `resolve_versions` and
+  `acquire`, the two parts of a run; and `create_client`, the run's one HTTP
+  client, with an identifying User-Agent, a 5 s connect and 30 s read
+  timeout, one connection and redirects followed
+- `scripts/resolve_article_versions.py`: fixes the latest version of every
+  article that has none from the arXiv API and rewrites the row — title,
+  abstract and version — from that one entry. `--add` adds articles by id;
+  `--plan` counts without network or writes
+- `scripts/export_corpus_snapshot.py`: writes every article id with its
+  version, and refuses while any article has none.
+  `evaluation/corpus_2026-11-28.tsv` is its first output: 5,002 articles
+- Migration `010`: `articles.version`, the arXiv version the row's title and
+  abstract come from; `NULL` means unknown
+- Migration `011`: `article_snapshots`, one row per article, version and
+  format: the content as received with its SHA-256, or the answer that the
+  unit has none (`not_available`), with the addresses asked and answered, the
+  status, content type, ETag, Last-Modified and fetch time. Deleting an
+  article does not cascade to its snapshots
+- `ArticleRepository`: `list_article_ids`, `fetch_versions`,
+  `fetch_snapshot_keys` and `insert_snapshot`
+- `scripts/probe_arxiv.py` and `scripts/probe_arxiv_2.py`, the probes that
+  checked arXiv's behaviour before the code was written
+- Tests: `test_acquisition_policy.py`; `test_acquisition_fetcher.py`, against
+  a scripted arXiv beneath `httpx` and an injected clock;
+  `test_acquisition_run.py`, on the database; and `test_acquisition_live.py`,
+  five live tests of the arXiv behaviour the code relies on
+- `httpx` as a direct dependency
+
+### Changed
+
+- The arXiv API client moved from `app/scrapers/` to `indexing/`, the offline
+  indexing path, which `app/` never imports. `ArxivClient.parse_entry` returns
+  the version separately; `arxiv_id` stays without it
+- `ArticleRepository.upsert_article` takes `version`, with no default: an
+  update overwrites the stored version, so a caller that forgot it would
+  erase a known version silently
+- `scripts/ingest_arxiv.py` calls the API over HTTPS and stores the version
+- The `live` marker covers every real service: the billed LLM provider and
+  arXiv
+- `__version__` is `5.0.0.dev0`
+
+### Removed
+
+- `app/scrapers/`
+
 ## [4.0.0] - 2026-10-24
 
 The first generation layer: an LLM extraction endpoint, built on a provider

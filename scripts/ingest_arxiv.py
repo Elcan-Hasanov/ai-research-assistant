@@ -8,7 +8,7 @@ import requests
 
 from app.core.database import create_script_pool
 from app.repositories.article_repository import ArticleRepository
-from app.scrapers.arxiv_client import ArxivClient
+from indexing.arxiv_client import ArxivClient
 
 logging.basicConfig(
     level=logging.INFO,
@@ -17,7 +17,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-ARXIV_ENDPOINT = "http://export.arxiv.org/api/query"
+ARXIV_ENDPOINT = "https://export.arxiv.org/api/query"
 
 # cs.AI alone does not cover the query set used for retrieval evaluation
 # (RLHF, PEFT, MoE, CoT). Those papers live mostly under cs.CL and cs.LG.
@@ -57,6 +57,7 @@ async def ingest_page(
                 authors=article_data["authors"],
                 categories=article_data["categories"],
                 published_at=article_data["published_at"],
+                version=article_data["version"],
             )
             written += 1
 

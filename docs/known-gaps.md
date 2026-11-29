@@ -112,6 +112,66 @@ Unless an entry says otherwise, it has been open since v4.0.
   shows only on the first request that calls the provider. Trigger: a
   deployment that routes traffic by readiness (v7).
 
+## Full-text acquisition
+
+Open since v5.0.
+
+- **The largest batch the arXiv API accepts is unverified.** A request asks
+  for 100 ids and states `max_results`, since the API answers ten entries
+  otherwise; on 28 November 2026, 51 such requests resolved all 5,002 ids.
+  Trigger: an answer with fewer entries than the ids it was asked for and no
+  error, or an error on a long `id_list`.
+- **The e-print's redirect is not spaced by the gate.** The client follows the
+  `301` to `/src/` at once, so a source unit is two requests in one turn. This
+  stays within the burst arXiv allows for content, four requests a second,
+  but not within the three seconds applied to everything else. Trigger: a
+  `429` or `503` right after an e-print request.
+- **`fetch_entries` batches a second time, and that loop is never
+  exercised.** `resolve_versions` hands it one batch at a time, so a request
+  that goes unanswered never has a next batch to continue with: a `break` in
+  place of its `continue` breaks no test. Trigger: a caller that passes it
+  more than one batch.
+- **The live test of HTML checks only the content type.** A page that answers
+  `200` with `text/html` but is not the article, such as an error page or a
+  page for robots, would pass it and be stored as `ok`. In the sample, all 95
+  stored HTML pages carry LaTeXML's markup. Trigger: extraction meeting a
+  stored HTML page that is not an article; extraction's own checks then cover
+  it.
+- **Acquisition loads the embedding stack to read three ids.**
+  `scripts/fetch_fulltext.py` imports the known-item targets from
+  `scripts/compare_retrieval.py`, so that one list serves both, and the import
+  costs a few seconds. Trigger: the list moving to a module of its own.
+- **The raw content has no backup of its own.** It is 785 MB for the sample.
+  Every unit is versioned and can be fetched again — the 309 took about 25
+  minutes — and a dump of the working database now carries it as well, about
+  0.8 GB. Trigger: content that can no longer be fetched, or a sample large
+  enough that fetching it again would take hours.
+
+## Corpus and evaluation
+
+Open since v5.0.
+
+- **The v3 retrieval findings are not a baseline for this corpus.** The
+  corpus they measured was lost when the database volume was recreated on
+  24 August 2026 (see the corpus decisions in the v5.0 record). Comparing a
+  new result with them would mix a change in retrieval with a change in the
+  corpus. Trigger: the retrieval measurement, which first takes a new
+  baseline on this corpus.
+- **A known-item target missing from the corpus reads as a retrieval miss.**
+  `scripts/compare_retrieval.py` reports such a target as not found, exactly
+  as it reports a target that retrieval failed to rank. Trigger: the
+  retrieval measurement; it checks that every target is in the corpus before
+  ranking.
+- **The sample changes when the corpus grows.** The draw depends on which ids
+  exist, so after new articles arrive the same seed and size draw another
+  sample, and a resumed run would ask for other articles. Ingestion does not
+  run again in v5. Trigger: ingestion running again, or growing the corpus.
+- **Withdrawn articles are not marked.** 2608.15584 was withdrawn before the
+  corpus was ingested. Its latest version has no content, while its abstract
+  and vector remain, so retrieval can return it and an answer could cite it;
+  nothing records a withdrawal. Trigger: the retrieval measurement or
+  citations, whichever comes first.
+
 ## Tests and tooling
 
 - **The suite's one warning is not an error.** `StarletteDeprecationWarning`,
@@ -124,6 +184,10 @@ Unless an entry says otherwise, it has been open since v4.0.
   it runs only from the repository root, and the suite checks that the test
   database's schema exists instead of creating it. Trigger: a CI job that sets
   up its own database (v7).
+- **Type hints are not checked** (open since v5.0). The project runs no type
+  checker, so the abstract parameter types of the new modules (`Sequence`,
+  `Mapping`, `Collection`) document intent and nothing enforces them.
+  Trigger: adding a type checker; its errors then decide what changes.
 
 ## Naming
 

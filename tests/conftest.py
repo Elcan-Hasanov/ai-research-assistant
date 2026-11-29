@@ -2,7 +2,8 @@
 
 Provides the test database setup and its guard, transaction isolation, the
 deterministic embedding model and LLM client doubles, the recorded provider
-responses, and the --live switch that keeps billed tests out of a normal run.
+responses, the arXiv doubles of full-text acquisition, and the --live switch
+that keeps tests calling real services out of a normal run.
 """
 
 import asyncio
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from app.core.config import get_settings
@@ -71,7 +73,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--live",
         action="store_true",
         default=False,
-        help="also run the tests marked live; they call the real LLM provider and are billed",
+        help=(
+            "also run the tests marked live; they call real external services, "
+            "and the LLM provider bills them"
+        ),
     )
 
 
@@ -85,7 +90,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     """
     if config.getoption("--live"):
         return
-    skip_live = pytest.mark.skip(reason="calls the real LLM provider; run with --live")
+    skip_live = pytest.mark.skip(reason="calls a real external service; run with --live")
     for item in items:
         if item.get_closest_marker("live") is not None:
             item.add_marker(skip_live)
@@ -288,3 +293,96 @@ def api_client():
     client = TestClient(app)
     yield client
     app.dependency_overrides.clear()
+
+
+# ============================================================================
+# arXiv doubles, shared by test_acquisition_fetcher.py and
+# test_acquisition_run.py: a clock for the gate, and export.arxiv.org as a
+# scripted MockTransport handler.
+# ============================================================================
+
+class FakeTime:
+    """A clock that only moves when something waits or the test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.waits: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+def responding(status_code, content=None, headers=None):
+    """A handler that answers one request with this status."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status_code, content=content, headers=headers)
+    return handler
+
+
+def raising(exc_type: type[Exception]):
+    """A handler that fails one request with this exception."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise exc_type("simulated failure")
+    return handler
+
+
+class ScriptedArxiv:
+    """export.arxiv.org as a MockTransport handler that answers from a script.
+
+    The n-th request gets the n-th handler's answer, and every request is
+    kept, so a test can read what was asked and in what order. A request past
+    the end of the script fails the test: each test scripts exactly the
+    requests its promise allows, so an extra one cannot pass unseen.
+    """
+
+    def __init__(self, *handlers) -> None:
+        self._remaining = iter(handlers)
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        handler = next(self._remaining, None)
+        if handler is None:
+            raise AssertionError(f"unscripted request: {request.url}")
+        return handler(request)
+
+    @property
+    def urls(self) -> list[str]:
+        return [str(request.url) for request in self.requests]
+
+
+def api_entry(
+    arxiv_id: str, version: int | None, *, title: str = "A synthetic title", readable: bool = True
+) -> str:
+    """One entry as the API writes it.
+
+    version None leaves the suffix off the id, as in an entry that names no
+    version. An unreadable entry has no title, which parse_entry cannot do
+    without.
+    """
+    suffix = "" if version is None else f"v{version}"
+    title_element = f"<title>{title}</title>" if readable else ""
+    return (
+        "<entry>"
+        f"<id>http://arxiv.org/abs/{arxiv_id}{suffix}</id>"
+        f"{title_element}"
+        "<summary>A synthetic abstract.</summary>"
+        "<published>2026-08-03T17:59:59Z</published>"
+        "<author><name>A. Author</name></author>"
+        '<category term="cs.LG"/>'
+        "</entry>"
+    )
+
+
+def api_feed(*entries: str) -> bytes:
+    """An API answer holding these entries, in the Atom form arXiv sends."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        f"{''.join(entries)}"
+        "</feed>"
+    ).encode()

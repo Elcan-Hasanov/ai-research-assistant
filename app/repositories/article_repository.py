@@ -47,21 +47,29 @@ class ArticleRepository:
         authors: str,
         categories: list[str],
         published_at: datetime,
+        version: int | None,
     ) -> None:
-        """Insert a new article or update fields if arxiv_id already exists."""
+        """Insert a new article or update fields if arxiv_id already exists.
+
+        version is the arXiv version the title and abstract come from, or None
+        if unknown. It has no default: an update overwrites the stored version,
+        so a caller that forgot it would erase a known version silently.
+        """
         query = """
-            INSERT INTO articles (arxiv_id, title, summary, authors, categories, published_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, NOW())
+            INSERT INTO articles
+                (arxiv_id, title, summary, authors, categories, published_at, version, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
             ON CONFLICT (arxiv_id) DO UPDATE SET
                 title = EXCLUDED.title,
                 summary = EXCLUDED.summary,
                 authors = EXCLUDED.authors,
                 categories = EXCLUDED.categories,
                 published_at = EXCLUDED.published_at,
+                version = EXCLUDED.version,
                 updated_at = NOW();
         """
         await self._db.execute(
-            query, arxiv_id, title, summary, authors, categories, published_at
+            query, arxiv_id, title, summary, authors, categories, published_at, version
         )
 
     async def search_articles(
@@ -216,3 +224,85 @@ class ArticleRepository:
 
             rows = await self._db.fetch(query, arxiv_ids)
             return [dict(row) for row in rows]
+
+    # Full-text acquisition: the population a sample is drawn from, the
+    # version each article is fixed to, and the raw snapshots already held.
+
+    async def list_article_ids(self) -> list[str]:
+        """Every article id, sorted."""
+        rows = await self._db.fetch("SELECT arxiv_id FROM articles ORDER BY arxiv_id;")
+        return [row["arxiv_id"] for row in rows]
+
+    async def fetch_versions(self, arxiv_ids: list[str]) -> dict[str, int | None]:
+        """The stored version of each given article; None where it is unknown.
+
+        Ids with no matching row are omitted.
+        """
+        if not arxiv_ids:
+            return {}
+        query = """
+            SELECT arxiv_id, version
+            FROM articles
+            WHERE arxiv_id = ANY($1);
+        """
+        rows = await self._db.fetch(query, arxiv_ids)
+        return {row["arxiv_id"]: row["version"] for row in rows}
+
+    async def fetch_snapshot_keys(self, arxiv_ids: list[str]) -> set[tuple[str, int, str]]:
+        """(arxiv_id, version, format) of every snapshot held for the given articles."""
+        if not arxiv_ids:
+            return set()
+        query = """
+            SELECT arxiv_id, version, format
+            FROM article_snapshots
+            WHERE arxiv_id = ANY($1);
+        """
+        rows = await self._db.fetch(query, arxiv_ids)
+        return {(row["arxiv_id"], row["version"], row["format"]) for row in rows}
+
+    async def insert_snapshot(
+        self,
+        *,
+        arxiv_id: str,
+        version: int,
+        format: str,
+        outcome: str,
+        requested_url: str,
+        final_url: str,
+        status_code: int,
+        content_type: str | None,
+        etag: str | None,
+        last_modified: str | None,
+        content: bytes | None,
+        content_sha256: str | None,
+        fetched_at: datetime,
+    ) -> None:
+        """Store one snapshot in a single INSERT.
+
+        No ON CONFLICT: a unit is fetched only when no row holds it, so a second
+        row for the same (arxiv_id, version, format) is a bug and must fail.
+        """
+        query = """
+            INSERT INTO article_snapshots (
+                arxiv_id, version, format, outcome, requested_url, final_url,
+                status_code, content_type, etag, last_modified, content,
+                content_sha256, fetched_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+        """
+        await self._db.execute(
+            query,
+            arxiv_id,
+            version,
+            format,
+            outcome,
+            requested_url,
+            final_url,
+            status_code,
+            content_type,
+            etag,
+            last_modified,
+            content,
+            content_sha256,
+            fetched_at,
+        )

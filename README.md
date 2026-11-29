@@ -2,7 +2,7 @@
 
 A backend service for collecting, storing, and retrieving ArXiv research papers, built with **FastAPI**, **PostgreSQL**, and **pgvector**.
 
-The project is developed as a single long-lived system rather than a series of disposable demos. It began as a data collection pipeline (v1.0), became a structured asynchronous API (v2.0), and now provides both lexical and semantic retrieval over a vector-indexed corpus (v3.0). v4.0 adds the first generation layer: a disciplined LLM integration with managed prompts, structured output, and token/cost accounting.
+The project is developed as a single long-lived system rather than a series of disposable demos. It began as a data collection pipeline (v1.0), became a structured asynchronous API (v2.0), and now provides both lexical and semantic retrieval over a vector-indexed corpus (v3.0). v4.0 adds the first generation layer: a disciplined LLM integration with managed prompts, structured output, and token/cost accounting. v5.0, in progress, begins with full-text acquisition: the raw HTML, PDF and LaTeX source of a sample of the corpus, fetched from arXiv by version.
 
 **Latest release:** `v4.0.0`
 
@@ -41,11 +41,12 @@ app/
 ├── prompts/          Versioned prompt templates and the loader that renders them
 ├── repositories/     Data access — raw SQL via asyncpg
 ├── schemas/          Pydantic DTOs
-├── scrapers/         ArXiv ingestion client
 └── services/         Retrieval and generation orchestration
 
+indexing/             The offline indexing path, run from scripts and never imported
+                      by app/: the arXiv API client and full-text acquisition
 migrations/           Numbered, forward-only SQL migrations
-scripts/              Operational and laboratory scripts (migrate, ingest, backfill, measure_*)
+scripts/              Operational and laboratory scripts (migrate, ingest, backfill, full text, measure_*)
 tests/                Integration and unit tests
 evaluation/           Retrieval evaluation set and findings
 docs/                 Decision records per version and the open known gaps
@@ -126,6 +127,13 @@ docs/                 Decision records per version and the open known gaps
   loss is visible rather than silent. Cost is the figure the gateway reports
   for each call; the direct path reports none, so there it is left empty
   rather than estimated.
+- **Raw full text is kept by version, as arXiv served it.** `article_snapshots`
+  holds each unit — an article's HTML, PDF or source at one version — with its
+  SHA-256 and the addresses asked and answered. The version is fixed when the
+  row is first resolved and asked for by name, so a stored text always belongs
+  to the title and abstract beside it. Every request to arXiv waits for one
+  schedule, three seconds apart, and an interrupted run resumes where it
+  stopped.
 
 ---
 
@@ -295,6 +303,32 @@ billed. On the direct path no cost is reported, and the column stays empty.
 
 ---
 
+## Full-Text Acquisition
+
+The raw full text of a sample of the corpus — 100 articles drawn with a fixed seed, plus the known-item targets — is fetched from `export.arxiv.org` and stored in `article_snapshots`, never in the repository. The steps, in order:
+
+```bash
+python -m scripts.resolve_article_versions --plan    # articles without a version; no network, no writes
+python -m scripts.resolve_article_versions           # fix each one's latest version from the API
+python -m scripts.backfill_embeddings                # re-embed the titles and abstracts that changed
+python -m scripts.export_corpus_snapshot evaluation/corpus_<date>.tsv
+python -m scripts.fetch_fulltext --plan              # what a run would request; no network, no writes
+python -m scripts.fetch_fulltext                     # fetch; run it again to resume
+```
+
+`resolve_article_versions --add <id> ...` adds articles by id. Resolving a version rewrites the row's title and abstract from the same API entry, so the backfill has to follow it: a vector computed from the old text no longer matches the row. Every request waits at least three seconds after the previous one started, on one connection, so the number of requests bounds a run's length from below; the sample's 309 units took 25 minutes. A run that stops — on a `403`, on a `Retry-After` above five minutes, or by interruption — keeps what it stored, and the same command fetches only what is missing. A `404` is stored as an answer (`not_available`); a unit that failed for another reason leaves no row and is tried again. What was stored, by format:
+
+```sql
+SELECT format, outcome, count(*), pg_size_pretty(sum(octet_length(content)))
+FROM article_snapshots
+GROUP BY format, outcome
+ORDER BY format, outcome;
+```
+
+arXiv does not grant the right to redistribute its articles, so the content stays in the database, and anything built on it links back to arXiv for the download.
+
+---
+
 ## Testing
 
 The suite targets the surfaces where a wrong answer is **silent** — a swapped
@@ -322,12 +356,12 @@ $env:DB_NAME = "arxiv_test"; python -m scripts.migrate; Remove-Item Env:\DB_NAME
 pytest                    # full suite
 pytest -m "not db"        # deselect the database-backed tests
 pytest --collect-only -q  # verify every test is actually collected
-pytest --live -m live     # only the live tests: real provider calls, billed
+pytest --live -m live     # only the live tests: real external services; the provider's call is billed
 ```
 
 `-m "not db"` deselects the tests that query PostgreSQL, and the rest of the suite then runs without it: the database check runs only when a selected test carries the `db` marker. Because the check trusts the marker, a test that uses the database fixture without it fails at setup instead of reaching the database unchecked.
 
-Live tests are skipped unless `--live` is given. They send a real request to the configured provider, cost about a tenth of a cent each, and need no database. The switch is an option rather than a marker expression because `-m` options do not combine: a default `-m "not live"` would be replaced by any `-m` on the command line, `-m "not db"` included.
+Live tests are skipped unless `--live` is given, and none of them needs the database. The provider's test sends a real request to the configured provider and costs about a tenth of a cent. The arXiv tests send five requests to `export.arxiv.org`, three seconds apart, and check the behaviour acquisition relies on: the API names each id's latest version as `vN`; a version's HTML is served at its versioned address and its PDF is a PDF; the e-print redirects to the source of the same version, a gzip file; and a version that does not exist is a `404`. The switch is an option rather than a marker expression because `-m` options do not combine: a default `-m "not live"` would be replaced by any `-m` on the command line, `-m "not db"` included.
 
 ### Design
 
@@ -335,6 +369,7 @@ Live tests are skipped unless `--live` is given. They send a real request to the
 - **Separate database:** Tests never touch the working corpus. Before any database test runs, a guard refuses to continue if the target database holds more articles than a test database plausibly would.
 - **Hand-written test doubles, not mocks:** the embedding model and the LLM client are each replaced by a small duck-typed stand-in. Service-level doubles sit at the dependency boundary instead: one returns canned results or raises, another records which method the router dispatched to, because a request that reaches the wrong handler can still answer `200`. One double goes the other way and replaces nothing — the provider-error tests keep a real SDK client and fake only the socket beneath it, so the SDK still maps the status to its own exception class. The database is never replaced — the behaviour under test (`= ANY` semantics, `websearch_to_tsquery` conjunction, cosine distance) lives inside PostgreSQL, and mocking it would verify nothing. A double is written only where a dependency must be injected; the prompt registry and the output parser are pure and deterministic, so neither has one. A usage store that refuses every write stands in for an unreachable database, so the fail-open path is tested without taking a real one down. Time is a dependency too: the retry layer's sleep and random draw are injected, and its tests replace the sleep with a recorder, so every wait is asserted without waiting; the LLM client's clock is injected the same way, so a call's duration is asserted exactly.
 - **Recorded and live responses:** One real response from the gateway is kept in `tests/recordings/`, captured on the wire by `scripts/measure_response_variability.py` and never edited by hand. Offline tests replay it beneath a real SDK client, so parsing is checked against what the provider actually sends rather than only against hand-written bodies; hand-written bodies remain for the situations one recording cannot show, such as an absent or negative cost or a truncated answer. A live test sends the production request to the real gateway and checks only what production relies on: the answer completed, it fits the schema, and the cost and token counts arrived. It is the check on the doubles: when it fails, the provider has changed, and a new recording shows which part of the code has to follow.
+- **arXiv beneath the HTTP client:** the acquisition tests run the real fetcher against a scripted arXiv placed beneath `httpx` as a `MockTransport`. Each test lists the answers arXiv gives, in order, and a request past the end of the list fails the test, so a request the code should not have made cannot pass unnoticed. The gate takes an injected clock and sleep, like the retry layer, so the three seconds between requests and every hold are asserted without waiting. The live tests are the check on this script: they confirm against arXiv itself the answers it assumes.
 - **Mutation-calibrated:** Every test was validated by deliberately breaking the decision it claims to protect and confirming the test fails. A green suite is evidence only after this step.
 
 ---
@@ -364,7 +399,7 @@ The `scripts/measure_*.py` family characterises the system rather than testing i
 - [x] **v2.0 — Backend Fundamentals & Lexical Search:** FastAPI, pydantic-settings, router architecture, Repository Pattern, asyncpg connection pooling, PostgreSQL full-text search, Swagger UI.
 - [x] **v3.0 — Retrieval Fundamentals + Semantic Search:** Containerised pgvector runtime, SQL migrations, Sentence Transformers embeddings, `article_embeddings` schema, idempotent backfill pipeline, semantic search endpoint, HNSW index, lexical vs semantic evaluation, integration test suite.
 - [x] **v4.0 — LLM Application:** Native LLM API through an Anthropic-compatible gateway, prompt template management and versioning, structured output with schema validation, error taxonomy, retry/backoff, per-attempt token and cost accounting, recorded and live response tests.
-- [ ] **v5.0 — RAG System:** Chunking engine, hybrid search (BM25 + vector, rank fusion), context injection, citation mechanism.
+- [ ] **v5.0 — RAG System:** Full-text acquisition, chunking engine, hybrid search (BM25 + vector, rank fusion), context injection, citation mechanism.
 - [ ] **v6.0 — Evaluation + Observability:** RAGAS metrics, Langfuse / OpenTelemetry tracing, cost, token and latency tracking, benchmark dataset.
 - [ ] **v7.0 — Productionization:** Docker image and Compose stack, GitHub Actions CI/CD, environment and secret management, background workers.
 - [ ] **v8.0 — Agentic Research Assistant:** Tool calling, state and workflow management, multi-step planning, automatic report generation.
