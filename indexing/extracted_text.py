@@ -2,6 +2,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
+
 def normalize_text(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
@@ -15,6 +16,7 @@ BlockKind = Literal[
     "table",
     "algorithm",
     "reference",
+    "page",
 ]
 
 
@@ -22,9 +24,12 @@ BlockKind = Literal[
 class Block:
     """One unit of an article's text and its place in the article.
 
-    The anchor is an id on the stored page, so a citation can link to
+    The anchor is what follows "#" in a link to the stored file. On an HTML
+    page it is an element id, so a citation can link to
     https://arxiv.org/html/{arxiv_id}v{version}#{anchor}; an empty anchor
-    points at the top of the page.
+    points at the top of the page. A PDF has no ids, so each page is one
+    block of kind "page" and its anchor is "page=N", as in
+    https://arxiv.org/pdf/{arxiv_id}v{version}#page=N.
     """
 
     kind: BlockKind

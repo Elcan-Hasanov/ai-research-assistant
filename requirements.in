@@ -8,6 +8,7 @@ pydantic
 pydantic-settings
 beautifulsoup4
 lxml
+pypdf
 requests
 sentence-transformers
 pgvector

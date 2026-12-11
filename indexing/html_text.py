@@ -3,7 +3,6 @@
 import re
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
 from functools import partial
 
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -17,15 +16,7 @@ from indexing.extracted_text import (
     SmallText,
     normalize_text,
 )
-
-# Sizes are shares of the normal text size. LaTeX's smallest standard size,
-# \tiny, is 0.5 and readable. Text below HIDDEN_BELOW is hidden; kept text
-# below RECORDED_BELOW is recorded for the extraction measurement. LaTeXML
-# rounds every percentage, so a nested \tiny can come out just under 0.5
-# (0.71 x 0.70 = 0.497); RECORDED_BELOW sits under that.
-HIDDEN_BELOW = 0.10
-RECORDED_BELOW = 0.49
-
+from indexing.hidden_text import RECORDED_BELOW, Look, hidden_reasons
 
 def math_to_tex(math: Tag) -> str:
     """The formula once, as TeX between dollar signs.
@@ -56,20 +47,6 @@ def style_properties(style: str) -> dict[str, str]:
         if value.strip():
             properties[name.strip()] = value.strip()
     return properties
-
-
-@dataclass(frozen=True)
-class Look:
-    """How text at one point of the page is drawn.
-
-    The defaults are the page itself: black text on white, visible, at the
-    normal size. size is a share of the normal text size.
-    """
-
-    color: str = "#000000"
-    background: str = "#FFFFFF"
-    visible: bool = True
-    size: float = 1.0
 
 
 def font_size_factor(value: str | None) -> float:
@@ -379,18 +356,3 @@ def look_inside(properties: dict[str, str], outer: Look) -> Look:
         * transform_scale(properties.get("transform")),
     )
 
-
-def hidden_reasons(look: Look) -> tuple[str, ...]:
-    """Why a reader cannot see text drawn with this look; empty if they can.
-
-    "color": the text has the background's color. "visibility": it is inside
-    a hidden element. "size": it is below HIDDEN_BELOW of the normal size.
-    """
-    reasons = ()
-    if look.color == look.background:
-        reasons += ("color",)
-    if not look.visible:
-        reasons += ("visibility",)
-    if look.size < HIDDEN_BELOW:
-        reasons += ("size",)
-    return reasons

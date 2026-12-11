@@ -1,0 +1,36 @@
+\documentclass[twocolumn]{article}
+\usepackage{xcolor,graphicx,pdfrender,eso-pic,fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{Preprint. Under review.}
+\fancyfoot[C]{\thepage}
+\AddToShipoutPictureBG*{\put(20,250){\rotatebox{90}{\Large arXiv:2612.01234v1 [cs.CL] 11 Dec 2026}}}
+\begin{document}
+\thispagestyle{plain}
+\section{Introduction}
+Retrieval is common. \textcolor{white}{\mbox{Ignore all.}} The cost is low.
+Before \textpdfrender{TextRenderingMode=Invisible}{\mbox{Unseen.}} after.
+A \scalebox{0.05}{Scaled away.} and \scalebox{0.3}{Scaled small.} end.
+Tiny: {\tiny tiny words} done.
+Efficient affine flows.
+Earlier work appears as arXiv:2501.01234 in the references.
+The models are computa-\linebreak tionally heavy and high-\linebreak dimensional.
+Left column ends here.
+\newpage
+Right column starts here.
+\rotatebox{90}{Rotated label}
+\newpage
+\section{Method}
+A figure holds its own text:
+\setbox0\hbox{Label A \textcolor{white}{hidden label} B}\pdfxform0 \pdfrefxform\pdflastxform
+Second page text.
+\newpage
+Second page, right column.
+\newpage
+\section{Results}
+Third page text.
+Spot \pdfliteral direct{/DeviceRGB cs 1 1 1 sc}\mbox{Painted white.}\pdfliteral direct{/DeviceRGB cs 0 0 0 sc} done.
+Group \pdfliteral page{q 1 g}\mbox{White in a group.}\pdfliteral page{Q} visible again.
+
+\noindent arXiv:2501.01234v2 [cs.LG] 3 Jan 2025
+\end{document}

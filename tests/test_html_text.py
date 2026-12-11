@@ -4,12 +4,10 @@ import pytest
 from bs4 import BeautifulSoup
 
 from indexing.extracted_text import HiddenText, SmallText
+from indexing.hidden_text import Look, hidden_reasons
 from indexing.html_text import (
-    HIDDEN_BELOW,
-    Look,
     extract_html,
     font_size_factor,
-    hidden_reasons,
     look_inside,
     math_to_tex,
     style_properties,
@@ -285,14 +283,3 @@ def test_look_inside_multiplies_the_outer_size_by_the_font_size():
 
     assert inner.size == pytest.approx(0.075)
 
-
-@pytest.mark.parametrize(
-    ("look", "expected"),
-    [
-        (Look(color="#FFFFFF", visible=False, size=0.05), ("color", "visibility", "size")),
-        (Look(size=HIDDEN_BELOW), ()),
-    ],
-    ids=["every-reason-at-once", "at-the-size-threshold"],
-)
-def test_hidden_reasons_names_every_reason_the_reader_cannot_see_text(look, expected):
-    assert hidden_reasons(look) == expected
