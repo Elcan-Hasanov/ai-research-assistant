@@ -39,7 +39,8 @@
       ".env",
       "*.ipynb",
       "*.pyc",
-      "node_modules/**"
+      "node_modules/**",
+      "evaluation/corpus_2026-11-28.tsv"
     ]
   },
   "security": {
