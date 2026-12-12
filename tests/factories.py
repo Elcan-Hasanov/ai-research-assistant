@@ -64,22 +64,33 @@ async def insert_embedding(
 
 
 async def insert_snapshot(
-    conn: asyncpg.Connection, arxiv_id: str, version: int, format: str
+    conn: asyncpg.Connection,
+    arxiv_id: str,
+    version: int,
+    format: str,
+    outcome: str = "ok",
 ) -> None:
-    """A stored unit, as an earlier run left it. Only its key matters to the tests."""
+    """A unit as an earlier run left it.
+
+    An "ok" unit holds STORED_CONTENT; a "not_available" one holds nothing,
+    as when arXiv answered 404.
+    """
+    content = STORED_CONTENT if outcome == "ok" else None
     await conn.execute(
         """
         INSERT INTO article_snapshots (
             arxiv_id, version, format, outcome, requested_url, final_url,
             status_code, content, content_sha256, fetched_at
         )
-        VALUES ($1, $2, $3, 'ok', 'https://export.arxiv.org/stored-earlier',
-                'https://export.arxiv.org/stored-earlier', 200, $4, $5, $6);
+        VALUES ($1, $2, $3, $4, 'https://export.arxiv.org/stored-earlier',
+                'https://export.arxiv.org/stored-earlier', $5, $6, $7, $8);
         """,
         arxiv_id,
         version,
         format,
-        STORED_CONTENT,
-        hashlib.sha256(STORED_CONTENT).hexdigest(),
+        outcome,
+        200 if content is not None else 404,
+        content,
+        hashlib.sha256(content).hexdigest() if content is not None else None,
         datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc),
     )

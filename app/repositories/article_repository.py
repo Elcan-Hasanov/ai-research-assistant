@@ -260,6 +260,25 @@ class ArticleRepository:
         rows = await self._db.fetch(query, arxiv_ids)
         return {(row["arxiv_id"], row["version"], row["format"]) for row in rows}
 
+    async def fetch_snapshot_content(
+        self, arxiv_id: str, version: int, format: str
+    ) -> bytes | None:
+        """The stored content of one unit, or None when arXiv has none in that format.
+
+        A unit without a row has no answer yet: the run that fetches it stopped
+        or failed. That is not "arXiv has none", so it raises LookupError
+        instead of returning None.
+        """
+        query = """
+            SELECT content
+            FROM article_snapshots
+            WHERE arxiv_id = $1 AND version = $2 AND format = $3;
+        """
+        row = await self._db.fetchrow(query, arxiv_id, version, format)
+        if row is None:
+            raise LookupError(f"{arxiv_id}v{version} has no {format} row yet")
+        return row["content"]
+
     async def insert_snapshot(
         self,
         *,
