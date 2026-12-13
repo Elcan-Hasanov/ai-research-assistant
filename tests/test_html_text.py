@@ -372,7 +372,24 @@ def test_extract_html_takes_an_algorithm_marked_by_oxide():
     )
 
 
-def test_extract_html_leaves_latexml_link_lists_out_of_a_reference():
+LINK_LIST = (
+    '<span class="ltx_text ltx_bib_links">'
+    '<a class="ltx_ref ltx_bib_external" href="https://example.org">Document</a></span>'
+)
+
+
+@pytest.mark.parametrize(
+    ("block", "text"),
+    [
+        (f"External Links: {LINK_LIST}", "[1] A. Author. A made-up title."),
+        (
+            f"In Made-up Proceedings. {LINK_LIST}",
+            "[1] A. Author. A made-up title. In Made-up Proceedings. Document",
+        ),
+    ],
+    ids=["a-list-of-links", "links-beside-the-reference-text"],
+)
+def test_extract_html_leaves_only_latexml_link_lists_out_of_a_reference(block, text):
     extraction = extract_html(
         '<html><body><article class="ltx_document">'
         '<section class="ltx_bibliography" id="bib">'
@@ -380,11 +397,72 @@ def test_extract_html_leaves_latexml_link_lists_out_of_a_reference():
         '<ul class="ltx_biblist"><li class="ltx_bibitem" id="bib.bib1">'
         '<span class="ltx_tag ltx_tag_bibitem">[1]</span>\n'
         '<span class="ltx_bibblock">A. Author. A made-up title.</span>\n'
-        '<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links">'
-        '<a class="ltx_ref ltx_bib_external" href="https://example.org">Document</a></span></span>\n'
+        f'<span class="ltx_bibblock">{block}</span>\n'
         '<span class="ltx_bibblock ltx_bib_cited">Cited by: <a class="ltx_ref" href="#S1">'
         '<span class="ltx_text ltx_ref_tag">§1</span></a>.</span>'
         "</li></ul></section></article></body></html>"
     )
 
-    assert _text_at(extraction, "bib.bib1") == "[1] A. Author. A made-up title."
+    assert _text_at(extraction, "bib.bib1") == text
+
+
+# How oxide writes a coloured formula: the colour on its parts, none on the
+# parts that hold them or on its TeX annotation.
+WHITE_FORMULA = (
+    '<math alttext="x"><semantics><mi mathcolor="#FFFFFF">x</mi>'
+    '<annotation encoding="application/x-tex">x</annotation></semantics></math>'
+)
+
+
+@pytest.mark.parametrize(
+    ("inner", "text", "hidden"),
+    [
+        ('Seen <span style="--ltx-fg-color:#FFFFFF;">Unseen.</span>', "Seen", ("Unseen.",)),
+        (
+            (
+                '<span style="--ltx-bg-color:#1F4E79;">Seen '
+                '<span style="--ltx-fg-color:#1F4E79;">Unseen.</span></span>'
+            ),
+            "Seen",
+            ("Unseen.",),
+        ),
+        (
+            (
+                '<span style="--ltx-bg-color:#000000;"><span style="--ltx-fg-color:#FFFFFF;">'
+                f"Seen {WHITE_FORMULA}</span></span>"
+            ),
+            "Seen $x$",
+            (),
+        ),
+        (
+            (
+                '<svg><g style="--ltx-fill-color:#000000;"><path d="M0 0h9v9H0z"></path></g>'
+                '<foreignObject><span style="--ltx-fg-color:#FFFFFF;">'
+                f"Seen {WHITE_FORMULA}</span></foreignObject></svg>"
+            ),
+            "Seen $x$",
+            (),
+        ),
+        (
+            (
+                '<svg><foreignObject><span style="--ltx-bg-color:#FFFFFF;">Seen '
+                '<span style="--ltx-fg-color:#FFFFFF;">Unseen.</span></span>'
+                "</foreignObject></svg>"
+            ),
+            "Seen",
+            ("Unseen.",),
+        ),
+    ],
+    ids=[
+        "white-on-the-page",
+        "the-box-colour-on-the-box",
+        "white-on-a-dark-box",
+        "white-inside-a-drawing",
+        "background-set-inside-a-drawing",
+    ],
+)
+def test_extract_html_judges_the_colours_oxide_writes(inner, text, hidden):
+    extraction = _page(f'<div class="ltx_para" id="S1.p1"><p class="ltx_p">{inner}</p></div>')
+
+    assert _text_at(extraction, "S1.p1") == text
+    assert tuple(record.text for record in extraction.hidden) == hidden

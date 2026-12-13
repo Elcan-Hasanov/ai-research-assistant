@@ -64,7 +64,8 @@ from it. The decisions behind them are in
   in reading order — each with its kind, section path and anchor — with
   formulas once as TeX, every table as rows of cells, references without
   LaTeXML's links and back-references, hidden text left out and recorded,
-  and the blocks with a LaTeXML conversion error listed
+  colours read from LaTeXML oxide's variables too and not judged inside a
+  drawing, and the blocks with a LaTeXML conversion error listed
 - `indexing/pdf_text.py`: `extract_pdf`, one block per page, without hidden
   text, arXiv's margin stamp or running headers and footers, with ligatures
   written out and a word split at a line end joined with its hyphen; and

@@ -165,12 +165,17 @@ Open since v5.0.
   Its TeX comes from one attribute and cannot be cut by colour, so the
   visible parts go too. Trigger: the eye review finding a formula lost this
   way.
-- **The colour rule reads only `color` and `background-color`.** LaTeXML's
-  development version (September 2026) writes colours as the variables
-  `--ltx-fg-color` and `--ltx-bg-color` and reports the same version string,
-  0.8.8. If arXiv upgrades, the rule goes blind without an error. The
-  measurement counts the pages that use the variables. Trigger: that count
-  above zero.
+- **Colour hides nothing inside a drawing.** Inside an `<svg>`, such as a
+  tcolorbox or a TikZ picture, shapes paint the background, so it is
+  unknown and white text there is kept, on a dark box or on the white page
+  alike; an element inside that sets its own background brings the rule
+  back. Trigger: hidden text found inside a drawing, or articles from
+  sources that may aim at this extractor.
+- **A formula is judged by the colour of the text around it.** In
+  `\colorbox{black}{$\color{white}x$}`, with the text around the formula
+  left black, the formula counts as black on black and is left out. On the
+  reviewed pages the colour sat on the text around a white formula too.
+  Trigger: such a formula among the hidden records.
 - **Text inside figures is not taken.** A figure gives its caption; text in
   its body, such as a diagram's labels, is counted as text no block took, and
   text inside images is not seen at all. Trigger: questions about what a
@@ -251,9 +256,9 @@ Open since v5.0.
 - **Tests copy oxide's markup only where a fix needed it.** The HTML fixture
   is Perl LaTeXML 0.8.8's output, while arXiv's pages come from LaTeXML
   oxide 0.7.6; short pages in oxide's markup cover the tables, listings,
-  algorithms and references the eye review found, and nothing else of how
-  the two differ. Trigger: a new class of error in an eye review, or an
-  oxide version that changes its markup.
+  algorithms, references and colours the measurement and its eye review
+  found, and nothing else of how the two differ. Trigger: a new class of
+  error in an eye review, or an oxide version that changes its markup.
 - **The suite's one warning is not an error.** `StarletteDeprecationWarning`,
   raised when `fastapi.testclient` imports `starlette.testclient`, appears on
   every run; turning warnings into errors would stop the suite at import.

@@ -3,6 +3,7 @@
 import re
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 
 from bs4 import BeautifulSoup, NavigableString, Tag
@@ -312,7 +313,13 @@ class _Walker:
     def _math(self, math: Tag, look: Look, anchor: str) -> str:
         tex = math_to_tex(math)
         reasons = hidden_reasons(look)
-        if not reasons and math.find(attrs={"mathcolor": look.background}) is not None:
+        # Only a known background is compared: BeautifulSoup reads the value
+        # None as "a part without a mathcolor", and nearly every formula has one.
+        if (
+            not reasons
+            and look.background is not None
+            and math.find(attrs={"mathcolor": look.background}) is not None
+        ):
             reasons = ("math_color",)
         if reasons:
             self._hide(anchor, reasons, tex)
@@ -373,6 +380,11 @@ def _title_of(element: Tag) -> Tag | None:
 
 
 def _look(element: Tag, outer: Look) -> Look:
+    # A drawing paints its shapes, and which shape lies under a piece of text is
+    # a matter of geometry this rule does not compute: inside a drawing the
+    # background is unknown until an element there sets its own.
+    if element.name == "svg":
+        outer = replace(outer, background=None)
     style = element.get("style")
     return look_inside(style_properties(style), outer) if style else outer
 
@@ -396,11 +408,17 @@ def look_inside(properties: dict[str, str], outer: Look) -> Look:
     stays white inside a smaller span, and text inside a hidden element stays
     hidden. LaTeXML writes visibility only as "hidden", for a phantom, so no
     inner element is made visible again. Sizes multiply: a font-size share
-    and every scale() shrink the text further.
+    and every scale() shrink the text further. LaTeXML oxide writes colours
+    as the variables --ltx-fg-color and --ltx-bg-color, which the page's
+    stylesheet reads. An inline color or background-color is read first, as
+    CSS lets an inline declaration win over an ordinary stylesheet rule; no
+    reviewed page sets both.
     """
     return Look(
-        color=properties.get("color", outer.color),
-        background=properties.get("background-color", outer.background),
+        color=properties.get("color", properties.get("--ltx-fg-color", outer.color)),
+        background=properties.get(
+            "background-color", properties.get("--ltx-bg-color", outer.background)
+        ),
         visible=properties.get("visibility", "visible") == "visible" and outer.visible,
         size=outer.size
         * font_size_factor(properties.get("font-size"))

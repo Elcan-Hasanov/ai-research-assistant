@@ -16,11 +16,13 @@ class Look:
     """How text at one point of the page is drawn.
 
     The defaults are the page itself: black text on white, visible, at the
-    normal size. size is a share of the normal text size.
+    normal size. size is a share of the normal text size. background is None
+    where it is unknown: inside a drawing, where shapes paint it rather than
+    styles.
     """
 
     color: str = "#000000"
-    background: str = "#FFFFFF"
+    background: str | None = "#FFFFFF"
     visible: bool = True
     size: float = 1.0
 
@@ -28,12 +30,13 @@ class Look:
 def hidden_reasons(look: Look) -> tuple[str, ...]:
     """Why a reader cannot see text drawn with this look; empty if they can.
 
-    "color": the text has the background's color. "visibility": it is not
-    drawn, as inside a hidden HTML element or in PDF's invisible text mode.
-    "size": it is below HIDDEN_BELOW of the normal size.
+    "color": the text has the background's color, when the background is
+    known. "visibility": it is not drawn, as inside a hidden HTML element or
+    in PDF's invisible text mode. "size": it is below HIDDEN_BELOW of the
+    normal size.
     """
     reasons = ()
-    if look.color == look.background:
+    if look.background is not None and look.color == look.background:
         reasons += ("color",)
     if not look.visible:
         reasons += ("visibility",)
