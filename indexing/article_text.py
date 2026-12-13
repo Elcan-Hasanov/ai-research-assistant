@@ -21,6 +21,10 @@ ERRORS_ABOVE = 0.25
 # ...or when less than this share of the API abstract's words is found in it.
 FOUND_BELOW = 0.80
 
+# The reasons R1 gives, one for each signal.
+TOO_MANY_ERRORS = "too many errors"
+ABSTRACT_NOT_FOUND = "abstract not found"
+
 _WORD = re.compile(r"\w+")
 
 
@@ -84,8 +88,8 @@ def extract_article_text(
             rejected = tuple(
                 reason
                 for failed, reason in (
-                    (error_share > ERRORS_ABOVE, "too many errors"),
-                    (found < FOUND_BELOW, "abstract not found"),
+                    (error_share > ERRORS_ABOVE, TOO_MANY_ERRORS),
+                    (found < FOUND_BELOW, ABSTRACT_NOT_FOUND),
                 )
                 if failed
             )

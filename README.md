@@ -44,7 +44,8 @@ app/
 └── services/         Retrieval and generation orchestration
 
 indexing/             The offline indexing path, run from scripts and never imported
-                      by app/: the arXiv API client and full-text acquisition
+                      by app/: the arXiv API client, full-text acquisition and
+                      text extraction
 migrations/           Numbered, forward-only SQL migrations
 scripts/              Operational and laboratory scripts (migrate, ingest, backfill, full text, measure_*)
 tests/                Integration and unit tests
@@ -326,6 +327,16 @@ ORDER BY format, outcome;
 ```
 
 arXiv does not grant the right to redistribute its articles, so the content stays in the database, and anything built on it links back to arXiv for the download.
+
+### Text extraction
+
+An article version's text comes from its stored HTML, LaTeXML's conversion of the source, or from its PDF when the HTML is missing, unusable or rejected by R1; `indexing/article_text.py` makes the choice and says why. The text is a list of blocks, each with its kind, its section path and an anchor that links back to its place on arXiv. Text a reader cannot see is left out of the blocks and recorded. Once every unit of the sample is stored, the measurement runs on the same sample:
+
+```bash
+python -m scripts.measure_text_extraction --review-dir ../v5.3-review
+```
+
+It writes a report, the eye-review files — each reviewed page's blocks next to a copy of its stored file — and every hidden and small piece of text to the review directory, which has to lie outside the repository and be new or empty. Nothing is written to the database.
 
 ---
 

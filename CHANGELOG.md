@@ -12,9 +12,10 @@ behind a release, with the measurements that settled them, are in
 
 ## [Unreleased]
 
-The first part of v5.0: the raw full text of a sample of the corpus, fetched
-from arXiv by version and kept as arXiv served it. The decisions behind it
-are in [`docs/decisions/v5.0.md`](docs/decisions/v5.0.md).
+The first parts of v5.0: the raw full text of a sample of the corpus, fetched
+from arXiv by version and kept as arXiv served it, and the text extracted
+from it. The decisions behind them are in
+[`docs/decisions/v5.0.md`](docs/decisions/v5.0.md).
 
 ### Added
 
@@ -57,6 +58,36 @@ are in [`docs/decisions/v5.0.md`](docs/decisions/v5.0.md).
   `test_acquisition_run.py`, on the database; and `test_acquisition_live.py`,
   five live tests of the arXiv behaviour the code relies on
 - `httpx` as a direct dependency
+- `indexing/extracted_text.py`: `Block`, `Extraction`, `HiddenText` and
+  `SmallText`, the shape both extractions return, and `normalize_text`
+- `indexing/html_text.py`: `extract_html`, the blocks of an arXiv HTML page
+  in reading order — each with its kind, section path and anchor — with
+  formulas once as TeX, hidden text left out and recorded, and the blocks
+  with a LaTeXML conversion error listed
+- `indexing/pdf_text.py`: `extract_pdf`, one block per page, without hidden
+  text, arXiv's margin stamp or running headers and footers, with ligatures
+  written out and a word split at a line end joined with its hyphen; and
+  `pdf_page_lines`, the same text before any word is joined
+- `indexing/hidden_text.py`: the rule both formats share for text the reader
+  cannot see
+- `indexing/article_text.py`: `extract_article_text`, which takes an article
+  version's text from its HTML or, when the HTML is missing, unusable or
+  rejected by R1, from its PDF, and says why
+- `indexing/extraction_measurement.py`: the measurement's rules without I/O
+  — line-end splits judged by the article's HTML, the hyphen verdict, the
+  strata and order of the eye review, and the guard on its directory
+- `scripts/measure_text_extraction.py`: measures extraction on the
+  acquisition sample and writes the report and the eye-review files to a
+  directory outside the repository; it stops when a unit of the sample is
+  not stored yet
+- `ArticleRepository.fetch_snapshot_content`: a unit's stored bytes, `None`
+  when arXiv has none in that format, and `LookupError` when no row holds it
+- Tests: `test_extracted_text.py`, `test_html_text.py`, `test_pdf_text.py`,
+  `test_hidden_text.py`, `test_article_text.py`,
+  `test_extraction_measurement.py` and `test_repository_snapshot_content.py`,
+  on made-up articles: a LaTeXML 0.8.8 page and a pdfTeX PDF in
+  `tests/fixtures/`, each with the LaTeX it was made from
+- `pypdf` as a direct dependency
 
 ### Changed
 

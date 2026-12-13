@@ -140,12 +140,69 @@ Open since v5.0.
 - **Acquisition loads the embedding stack to read three ids.**
   `scripts/fetch_fulltext.py` imports the known-item targets from
   `scripts/compare_retrieval.py`, so that one list serves both, and the import
-  costs a few seconds. Trigger: the list moving to a module of its own.
+  costs a few seconds. `scripts/measure_text_extraction.py` pays the same, as
+  it draws its sample from both scripts' values. Trigger: the list moving to a
+  module of its own.
 - **The raw content has no backup of its own.** It is 785 MB for the sample.
   Every unit is versioned and can be fetched again — the 309 took about 25
   minutes — and a dump of the working database now carries it as well, about
   0.8 GB. Trigger: content that can no longer be fetched, or a sample large
   enough that fetching it again would take hours.
+
+## Text extraction
+
+Open since v5.0.
+
+- **`\fontsize` leaves no trace in the HTML.** LaTeXML writes a size for
+  LaTeX's named sizes and for scalings only, so text set with an explicit
+  tiny `\fontsize` keeps its parent's size and stays in its block, however
+  small it prints. The PDF has the real size. Trigger: unreadable text found
+  in an HTML block, by the eye review or by a reader.
+- **Only the background's exact colour hides text.** Near-white text, such
+  as `#FAFAFA` on white, is kept. Trigger: nearly invisible text found in a
+  block.
+- **A formula with one part in the background's colour is left out whole.**
+  Its TeX comes from one attribute and cannot be cut by colour, so the
+  visible parts go too. Trigger: the eye review finding a formula lost this
+  way.
+- **The colour rule reads only `color` and `background-color`.** LaTeXML's
+  development version (September 2026) writes colours as the variables
+  `--ltx-fg-color` and `--ltx-bg-color` and reports the same version string,
+  0.8.8. If arXiv upgrades, the rule goes blind without an error. The
+  measurement counts the pages that use the variables. Trigger: that count
+  above zero.
+- **Text inside figures is not taken.** A figure gives its caption; text in
+  its body, such as a diagram's labels, is counted as text no block took, and
+  text inside images is not seen at all. Trigger: questions about what a
+  figure shows, or the count of such text in the measurement.
+- **In a PDF, a footnote sits where the page prints it.** The page's text
+  comes in pypdf's order, so a footnote can fall inside a sentence that runs
+  on in the next column. Trigger: the eye review, or an answer citing a
+  sentence a footnote broke.
+- **In a PDF, formulas are flat.** A formula is the glyphs the PDF holds, in
+  reading order: no TeX, and sub- and superscripts on the line. Trigger:
+  questions about formulas in an article without HTML.
+- **White text on a coloured box in a PDF counts as hidden.** The PDF check
+  assumes a white page, since boxes drawn under text are not tracked, so
+  readable white text on a dark box is left out. Trigger: the eye review
+  finding such text among the hidden records.
+- **Text covered by an image or painted transparent is not detected.** Neither
+  format's check follows what is drawn over text or the transparency of its
+  paint. Trigger: hidden text found in a block that no rule caught.
+- **Type3 fonts can give control characters.** pypdf cannot map some Type3
+  glyphs, as in a document set in T1 without the cm-super fonts, and the
+  text then holds control characters, such as `\x1c` for a ligature.
+  Trigger: control characters found in PDF text.
+- **A scanned PDF gives no text.** There is no OCR: a PDF without a text layer
+  gives the reason "pdf has no text". Trigger: such an article in the sample,
+  where the report counts that reason.
+- **A word split across a page break stays split.** Each PDF page is its own
+  block, and the hyphen rule sees only the line ends inside a page. Trigger:
+  a search missing such a word.
+- **Hidden and small text are recorded per piece.** A piece is what the
+  extraction meets at one look, so one sentence can make several records;
+  the counts are pieces, not sentences. Trigger: a decision that needs to
+  count sentences.
 
 ## Corpus and evaluation
 

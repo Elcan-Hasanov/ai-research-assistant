@@ -44,6 +44,29 @@ def extract_pdf(pdf: bytes) -> Extraction:
     or bottom of most pages are left out. The stored file is not changed:
     pypdf reads a copy made in memory.
     """
+    lines, hidden, small = _read_pages(pdf)
+    blocks: list[Block] = []
+    for number, text in enumerate(lines, start=1):
+        text = normalize_text(join_line_end_hyphens(text))
+        if text:
+            blocks.append(Block("page", (), f"page={number}", len(blocks), text))
+    return Extraction(tuple(blocks), tuple(hidden), tuple(small))
+
+
+def pdf_page_lines(pdf: bytes) -> list[str]:
+    """Each page's text as extract_pdf reads it, before any word is joined.
+
+    The line ends are still there, so a word split at a line end can be seen;
+    the measurement of line-end hyphens counts them here. Hidden text, the
+    margin stamp and the running lines are already left out, and ligatures
+    are written out, as in extract_pdf. A page without text gives "".
+    """
+    lines, _, _ = _read_pages(pdf)
+    return lines
+
+
+def _read_pages(pdf: bytes) -> tuple[list[str], list[HiddenText], list[SmallText]]:
+    """The visible text of every page with its line ends, and the hidden and small text."""
     writer = PdfWriter(clone_from=BytesIO(pdf))
     _cut_at_state_changes(writer)
     pages = [_pieces(page) for page in writer.pages]
@@ -56,12 +79,8 @@ def extract_pdf(pdf: bytes) -> Extraction:
         texts.append(text)
         hidden += page_hidden
         small += page_small
-    blocks: list[Block] = []
-    for number, text in enumerate(_without_running_lines(texts), start=1):
-        text = normalize_text(join_line_end_hyphens(expand_ligatures(text)))
-        if text:
-            blocks.append(Block("page", (), f"page={number}", len(blocks), text))
-    return Extraction(tuple(blocks), tuple(hidden), tuple(small))
+    lines = [expand_ligatures(text) for text in _without_running_lines(texts)]
+    return lines, hidden, small
 
 
 def expand_ligatures(text: str) -> str:
@@ -287,6 +306,7 @@ def _without_running_lines(texts: list[str]) -> list[str]:
 
 def _line_key(line: str) -> str:
     return re.sub(r"\d+", "#", normalize_text(line))
+
 
 def join_line_end_hyphens(text: str) -> str:
     """Join a word split at a hyphen across a line end, keeping the hyphen.

@@ -5,8 +5,14 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 
-from indexing.extracted_text import HiddenText, SmallText
-from indexing.pdf_text import expand_ligatures, extract_pdf, fill_color, join_line_end_hyphens
+from indexing.extracted_text import HiddenText, SmallText, normalize_text
+from indexing.pdf_text import (
+    expand_ligatures,
+    extract_pdf,
+    fill_color,
+    join_line_end_hyphens,
+    pdf_page_lines,
+)
 
 # pdflatex_article.pdf is pdfTeX 1.40.25 (TeX Live 2023) output for
 # pdflatex_article.tex. The rotated line in the left margin of page 1
@@ -131,6 +137,16 @@ def test_extract_pdf_glues_words_split_at_a_line_end(article):
 
     assert "computa- tionally" not in text
     assert "high- dimensional" not in text
+
+
+def test_pdf_page_lines_keeps_the_line_ends_extract_pdf_joins(article):
+    pages = pdf_page_lines(FIXTURE.read_bytes())
+
+    assert "computa-\ntionally" in pages[0]
+    assert "high-\ndimensional" in pages[0]
+    assert [normalize_text(join_line_end_hyphens(page)) for page in pages] == [
+        block.text for block in article.blocks
+    ]
 
 
 def test_extract_pdf_rejects_bytes_that_are_not_a_pdf():
