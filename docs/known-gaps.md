@@ -199,6 +199,23 @@ Open since v5.0.
 - **A word split across a page break stays split.** Each PDF page is its own
   block, and the hyphen rule sees only the line ends inside a page. Trigger:
   a search missing such a word.
+- **A PDF page number can stay.** The running-line rule takes one line at
+  each edge of a page; when a running header is the first line, a page
+  number on the line below it stays, as in "2 ABSTRACT". Trigger: page
+  numbers getting in the way of search or of citations.
+- **A failed definition can leave its arguments as text.** When LaTeXML
+  cannot run a command such as `\newfontfamily` or `\newtcolorbox`, it drops
+  the command's name and keeps its arguments, so a block can read
+  "[Script=Bengali]kalpurush.ttf". Trigger: such text found where an answer
+  would quote it, or on many pages.
+- **A tag can run into its title.** In a contents list written by hand, the
+  tag and the title come out as one word, as in "AWhy Behavioral Data", and
+  a search for the title's first word misses it. Trigger: a search missing a
+  title word.
+- **A table's notes and panel labels are counted, not taken.** Text in a
+  table float outside its rows and its caption, such as notes set as a list
+  below it, goes to the count of text no block took. Trigger: that count
+  growing, or questions about such notes.
 - **Hidden and small text are recorded per piece.** A piece is what the
   extraction meets at one look, so one sentence can make several records;
   the counts are pieces, not sentences. Trigger: a decision that needs to
@@ -231,6 +248,12 @@ Open since v5.0.
 
 ## Tests and tooling
 
+- **Tests copy oxide's markup only where a fix needed it.** The HTML fixture
+  is Perl LaTeXML 0.8.8's output, while arXiv's pages come from LaTeXML
+  oxide 0.7.6; short pages in oxide's markup cover the tables, listings,
+  algorithms and references the eye review found, and nothing else of how
+  the two differ. Trigger: a new class of error in an eye review, or an
+  oxide version that changes its markup.
 - **The suite's one warning is not an error.** `StarletteDeprecationWarning`,
   raised when `fastapi.testclient` imports `starlette.testclient`, appears on
   every run; turning warnings into errors would stop the suite at import.

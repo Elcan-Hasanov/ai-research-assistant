@@ -1,0 +1,14 @@
+% A page with a JPEG photograph, as most real PDFs have: pdf_text must leave
+% an image alone when it cuts the forms a page draws.
+% Built with: pdflatex pdflatex_figure.tex (example-image.jpg is in the mwe package)
+\documentclass{article}
+\usepackage{graphicx}
+\begin{document}
+Text before the figure.
+\begin{figure}[h]
+\centering
+\includegraphics[width=3cm]{example-image.jpg}
+\caption{A photograph.}
+\end{figure}
+Text after the figure.
+\end{document}

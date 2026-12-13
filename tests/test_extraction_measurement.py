@@ -188,3 +188,12 @@ def test_review_order_takes_one_page_from_each_stratum_in_turn():
     ]
     assert all(arxiv_id in strata[stratum] for stratum, arxiv_id in order)
     assert len({arxiv_id for _, arxiv_id in order}) == 5
+
+
+def test_review_order_draws_the_pages_of_a_stratum_at_random():
+    ids = [f"2608.0000{n}" for n in range(1, 9)]
+
+    order = [arxiv_id for _, arxiv_id in review_order({"pdf": ids}, random.Random(0))]
+
+    assert sorted(order) == ids
+    assert order != ids

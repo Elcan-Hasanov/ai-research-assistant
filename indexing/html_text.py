@@ -107,8 +107,15 @@ _FRONT_MATTER = frozenset(
 # Containers whose title names the blocks inside them, like a section's.
 _TITLED = frozenset({"ltx_theorem", "ltx_proof"})
 # Marks and controls that are not the article's text: a footnote's number,
-# a listing's download link.
-_NOT_TEXT = frozenset({"ltx_note_mark", "ltx_tag_note", "ltx_listing_data"})
+# a listing's download link and line numbers, and the "Cited by" back-links
+# LaTeXML adds to a reference.
+_NOT_TEXT = frozenset(
+    {"ltx_note_mark", "ltx_tag_note", "ltx_listing_data", "ltx_tag_listingline", "ltx_bib_cited"}
+)
+# arXiv's converter, LaTeXML oxide, marks an algorithm with this class alone.
+_ALGORITHM = frozenset({"ltx_float_algorithm", "ltx_algorithm"})
+# The label LaTeXML writes before a reference's links.
+_LINKS_LABEL = "External Links:"
 
 
 class _Walker:
@@ -201,7 +208,7 @@ class _Walker:
 
         if "ltx_table" in classes:
             self._emit("table", path, anchor, table)
-        elif "ltx_float_algorithm" in classes:
+        elif classes & _ALGORITHM:
             self._emit("algorithm", path, anchor, algorithm)
         else:
             self._emit("figure_caption", path, anchor, lambda: " ".join(captions()))
@@ -209,19 +216,31 @@ class _Walker:
 
     def _count_untaken(self, figure: Tag) -> None:
         """Counts the figure's text that its block did not take, such as a body."""
-        taken = figure.find_all(["figcaption", "tr"]) + figure.find_all(class_="ltx_listingline")
+        taken = [
+            *figure.find_all("figcaption"),
+            *figure.find_all(_is_row),
+            *figure.find_all(class_="ltx_listingline"),
+        ]
         taken_ids = {id(element) for element in taken}
         for string in figure.find_all(string=True):
             if _is_text(string) and string.strip():
                 if not any(id(parent) in taken_ids for parent in string.parents):
                     self.unplaced[_name(figure)] += len(string.strip())
 
-    def _rows(self, figure: Tag, look: Look, anchor: str) -> str:
+    def _rows(self, container: Tag, look: Look, anchor: str) -> str:
+        """The rows of the tables in container: cells joined by " | ", rows by " ; ".
+
+        LaTeXML writes a table with tr and td elements, or, inside a line of
+        text, with spans of the classes ltx_tr and ltx_td; both are read. The
+        rows of a table inside a cell come with that cell's text, not again.
+        """
         rows = []
-        for row in figure.find_all("tr"):
+        for row in container.find_all(_is_row):
+            if _inside_cell(row, container):
+                continue
             cells = [
-                normalize_text(self._text(cell, _look_along(cell, figure, look), anchor))
-                for cell in row.find_all(["td", "th"], recursive=False)
+                normalize_text(self._text(cell, _look_along(cell, container, look), anchor))
+                for cell in row.find_all(_is_cell, recursive=False)
             ]
             if any(cells):
                 rows.append(" | ".join(cells))
@@ -263,7 +282,7 @@ class _Walker:
 
     def _tag_text(self, tag: Tag, look: Look, anchor: str) -> str:
         classes = set(tag.get("class", []))
-        if classes & _NOT_TEXT:
+        if classes & _NOT_TEXT or _is_links_list(tag, classes):
             return ""
         if "ltx_ERROR" in classes:
             self._errors += 1
@@ -274,6 +293,8 @@ class _Walker:
             return " "
         if tag.name == "math":
             return self._math(tag, look, anchor)
+        if "ltx_tabular" in classes:
+            return f" {self._rows(tag, look, anchor)} "
         text = self._text(tag, look, anchor)
         return f" {text} " if tag.name in _BLOCK_LEVEL else text
 
@@ -307,6 +328,36 @@ class _Walker:
 def _is_text(node: object) -> bool:
     """A text node of the page; comments and other markup strings are not."""
     return isinstance(node, NavigableString) and not isinstance(node, PreformattedString)
+
+
+def _is_row(tag: Tag) -> bool:
+    return tag.name == "tr" or "ltx_tr" in tag.get("class", [])
+
+
+def _is_cell(tag: Tag) -> bool:
+    return tag.name in ("td", "th") or "ltx_td" in tag.get("class", [])
+
+
+def _inside_cell(row: Tag, container: Tag) -> bool:
+    """Whether row belongs to a table nested in a cell of container."""
+    for parent in row.parents:
+        if parent is container:
+            return False
+        if _is_cell(parent):
+            return True
+    return False
+
+
+def _is_links_list(tag: Tag, classes: set[str]) -> bool:
+    """Whether tag is the part of a reference that lists its links, label and all."""
+    if "ltx_bibblock" not in classes or tag.find(class_="ltx_bib_links") is None:
+        return False
+    own = [
+        string
+        for string in tag.find_all(string=True)
+        if not any("ltx_bib_links" in parent.get("class", []) for parent in string.parents)
+    ]
+    return "".join(own).strip() == _LINKS_LABEL
 
 
 def _name(element: Tag) -> str:

@@ -315,6 +315,9 @@ def join_line_end_hyphens(text: str) -> str:
     "high-dimensional". A hyphen with a space before it is a dash, so its
     line end stays. The kept hyphen is right for compounds such as
     "high-dimensional" and wrong for words TeX split itself, such as
-    "computa-tionally". Which kind is more common is not measured yet.
+    "computa-tionally". TeX's splits are the common kind in PDFs made by
+    TeX, but the text comes from a PDF only when an article has no usable
+    HTML, and arXiv takes a PDF without its source only when TeX did not
+    make it; in those, every split the eye review saw was a compound.
     """
     return re.sub(r"(\S)-\n(\S)", r"\1-\2", text)

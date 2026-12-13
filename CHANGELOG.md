@@ -62,8 +62,9 @@ from it. The decisions behind them are in
   `SmallText`, the shape both extractions return, and `normalize_text`
 - `indexing/html_text.py`: `extract_html`, the blocks of an arXiv HTML page
   in reading order — each with its kind, section path and anchor — with
-  formulas once as TeX, hidden text left out and recorded, and the blocks
-  with a LaTeXML conversion error listed
+  formulas once as TeX, every table as rows of cells, references without
+  LaTeXML's links and back-references, hidden text left out and recorded,
+  and the blocks with a LaTeXML conversion error listed
 - `indexing/pdf_text.py`: `extract_pdf`, one block per page, without hidden
   text, arXiv's margin stamp or running headers and footers, with ligatures
   written out and a word split at a line end joined with its hyphen; and
@@ -85,8 +86,9 @@ from it. The decisions behind them are in
 - Tests: `test_extracted_text.py`, `test_html_text.py`, `test_pdf_text.py`,
   `test_hidden_text.py`, `test_article_text.py`,
   `test_extraction_measurement.py` and `test_repository_snapshot_content.py`,
-  on made-up articles: a LaTeXML 0.8.8 page and a pdfTeX PDF in
-  `tests/fixtures/`, each with the LaTeX it was made from
+  on made-up articles: a LaTeXML 0.8.8 page and two pdfTeX PDFs in
+  `tests/fixtures/`, each with the LaTeX it was made from, and short pages in
+  the markup of LaTeXML oxide, arXiv's converter
 - `pypdf` as a direct dependency
 
 ### Changed

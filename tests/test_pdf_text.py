@@ -149,6 +149,13 @@ def test_pdf_page_lines_keeps_the_line_ends_extract_pdf_joins(article):
     ]
 
 
+def test_extract_pdf_reads_a_page_that_draws_a_photograph():
+    text = extract_pdf((FIXTURE.parent / "pdflatex_figure.pdf").read_bytes()).blocks[0].text
+
+    assert "Text before the figure. Text after the figure." in text
+    assert "Figure 1: A photograph." in text
+
+
 def test_extract_pdf_rejects_bytes_that_are_not_a_pdf():
     with pytest.raises(PdfReadError):
         extract_pdf(b"not a pdf")

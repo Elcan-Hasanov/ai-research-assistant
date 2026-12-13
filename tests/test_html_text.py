@@ -283,3 +283,108 @@ def test_look_inside_multiplies_the_outer_size_by_the_font_size():
 
     assert inner.size == pytest.approx(0.075)
 
+
+# --- the markup of LaTeXML oxide ---------------------------------------------
+# arXiv's pages are made by LaTeXML oxide 0.7.6, the fixture above by Perl
+# LaTeXML 0.8.8. These pages copy oxide's markup for the cases the eye review
+# found; their content is made up.
+
+
+def _page(*parts: str):
+    section = (
+        '<section class="ltx_section" id="S1">'
+        '<h2 class="ltx_title ltx_title_section">1 Made up</h2>' + "".join(parts) + "</section>"
+    )
+    page = f'<html><body><article class="ltx_document">{section}</article></body></html>'
+    return extract_html(page)
+
+
+def _cells(*rows: tuple[str, ...]) -> str:
+    return "".join(
+        '<tr class="ltx_tr">'
+        + "".join(f'<td class="ltx_td">{cell}</td>' for cell in row)
+        + "</tr>"
+        for row in rows
+    )
+
+
+SPAN_TABLE = (
+    '<figure class="ltx_table" id="S1.T1"><figcaption class="ltx_caption">Table 1: Scores.'
+    '</figcaption><span class="ltx_tabular">'
+    '<span class="ltx_tr">'
+    '<span class="ltx_td">Model</span><span class="ltx_td">Score</span></span>'
+    '<span class="ltx_tr"><span class="ltx_td">A</span><span class="ltx_td">0.9</span></span>'
+    "</span></figure>"
+)
+TABLE_IN_A_PARAGRAPH = (
+    '<div class="ltx_para" id="S1.p1"><p class="ltx_p">Before.</p>'
+    f'<table class="ltx_tabular">{_cells(("a", "b"), ("c", "d"))}</table>'
+    '<p class="ltx_p">After.</p></div>'
+)
+TABLE_IN_A_CELL = (
+    '<figure class="ltx_table" id="S1.T2"><figcaption class="ltx_caption">Table 2: Nested.'
+    '</figcaption><table class="ltx_tabular">'
+    + _cells(("x", f'<table class="ltx_tabular">{_cells(("p", "q"))}</table>'))
+    + "</table></figure>"
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "anchor", "text"),
+    [
+        (SPAN_TABLE, "S1.T1", "Table 1: Scores. Model | Score ; A | 0.9"),
+        (TABLE_IN_A_PARAGRAPH, "S1.p1", "Before. a | b ; c | d After."),
+        (TABLE_IN_A_CELL, "S1.T2", "Table 2: Nested. x | p | q"),
+    ],
+    ids=["rows-written-with-spans", "table-inside-a-paragraph", "table-inside-a-cell"],
+)
+def test_extract_html_writes_every_table_as_rows_of_cells(body, anchor, text):
+    extraction = _page(body)
+
+    assert _text_at(extraction, anchor) == text
+    assert extraction.unplaced == ()
+
+
+def test_extract_html_leaves_listing_line_numbers_out():
+    extraction = _page(
+        '<div class="ltx_para" id="S1.p1"><div class="ltx_listing ltx_lst_numbers_left">'
+        '<div class="ltx_listingline"><span class="ltx_tag ltx_tag_listingline">1</span>'
+        "x = 1</div>"
+        '<div class="ltx_listingline"><span class="ltx_tag ltx_tag_listingline">2</span>'
+        "y = 2</div></div></div>"
+    )
+
+    assert _text_at(extraction, "S1.p1") == "x = 1 y = 2"
+
+
+def test_extract_html_takes_an_algorithm_marked_by_oxide():
+    extraction = _page(
+        '<figure class="ltx_float ltx_algorithm" id="alg1">'
+        '<figcaption class="ltx_caption">Algorithm 1 Made-up steps</figcaption>'
+        '<div class="ltx_listing"><div class="ltx_listingline">Input: a list</div>'
+        '<div class="ltx_listingline">sort the list</div></div></figure>'
+    )
+
+    block = extraction.blocks[0]
+    assert (block.kind, block.text) == (
+        "algorithm",
+        "Algorithm 1 Made-up steps ; Input: a list ; sort the list",
+    )
+
+
+def test_extract_html_leaves_latexml_link_lists_out_of_a_reference():
+    extraction = extract_html(
+        '<html><body><article class="ltx_document">'
+        '<section class="ltx_bibliography" id="bib">'
+        '<h2 class="ltx_title ltx_title_bibliography">References</h2>'
+        '<ul class="ltx_biblist"><li class="ltx_bibitem" id="bib.bib1">'
+        '<span class="ltx_tag ltx_tag_bibitem">[1]</span>\n'
+        '<span class="ltx_bibblock">A. Author. A made-up title.</span>\n'
+        '<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links">'
+        '<a class="ltx_ref ltx_bib_external" href="https://example.org">Document</a></span></span>\n'
+        '<span class="ltx_bibblock ltx_bib_cited">Cited by: <a class="ltx_ref" href="#S1">'
+        '<span class="ltx_text ltx_ref_tag">§1</span></a>.</span>'
+        "</li></ul></section></article></body></html>"
+    )
+
+    assert _text_at(extraction, "bib.bib1") == "[1] A. Author. A made-up title."
