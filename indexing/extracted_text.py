@@ -4,7 +4,8 @@ from typing import Literal
 
 
 def normalize_text(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", text).split())
+    """NFC, single spaces and no NUL, which PostgreSQL's text type rejects."""
+    return " ".join(unicodedata.normalize("NFC", text.replace("\x00", "")).split())
 
 
 BlockKind = Literal[

@@ -22,3 +22,20 @@ def test_normalize_text_keeps_compatibility_characters():
 )
 def test_normalize_text_collapses_whitespace_to_single_spaces(text, expected):
     assert normalize_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("ab\x00cd", "abcd"),
+        ("\x00Hello World\x00", "Hello World"),
+        ("Hello \x00 World", "Hello World"),
+    ],
+    ids=["inside-a-word", "at-both-ends", "between-spaces"],
+)
+def test_normalize_text_drops_nul(text, expected):
+    assert normalize_text(text) == expected
+
+
+def test_normalize_text_composes_across_a_dropped_nul():
+    assert normalize_text("e\x00\u0301") == "\u00e9"
