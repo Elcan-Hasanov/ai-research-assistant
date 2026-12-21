@@ -308,7 +308,9 @@ class _Walker:
             return " "
         if look.size < RECORDED_BELOW:
             self.small.append(SmallText(anchor, round(look.size, 3), normalize_text(string)))
-        return str(string)
+        # A dollar sign in the text is written as TeX writes it, so that every
+        # other "$" in a block opens or closes a formula.
+        return str(string).replace("$", "\\$")
 
     def _math(self, math: Tag, look: Look, anchor: str) -> str:
         tex = math_to_tex(math)
@@ -424,4 +426,3 @@ def look_inside(properties: dict[str, str], outer: Look) -> Look:
         * font_size_factor(properties.get("font-size"))
         * transform_scale(properties.get("transform")),
     )
-

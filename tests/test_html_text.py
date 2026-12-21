@@ -357,6 +357,15 @@ def test_extract_html_leaves_listing_line_numbers_out():
     assert _text_at(extraction, "S1.p1") == "x = 1 y = 2"
 
 
+def test_extract_html_writes_a_dollar_sign_in_the_text_as_tex_does():
+    extraction = _page(
+        '<div class="ltx_para" id="S1.p1"><p class="ltx_p">It costs $5 a run and '
+        '<math alttext="x" display="inline"><mi>x</mi></math> grows.</p></div>'
+    )
+
+    assert _text_at(extraction, "S1.p1") == r"It costs \$5 a run and $x$ grows."
+
+
 def test_extract_html_takes_an_algorithm_marked_by_oxide():
     extraction = _page(
         '<figure class="ltx_float ltx_algorithm" id="alg1">'
