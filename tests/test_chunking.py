@@ -1,6 +1,9 @@
+import hashlib
+
 import pytest
 
-from indexing.chunking import pack, split_sentences
+from indexing.chunking import chunk_article, pack, split_sentences
+from indexing.extracted_text import Block
 
 
 @pytest.mark.parametrize(
@@ -139,3 +142,303 @@ def test_pack_fills_each_range_up_to_the_budget(counts, budget, expected):
 def test_pack_rejects_a_piece_over_the_budget(counts):
     with pytest.raises(ValueError):
         pack(counts, 500)
+
+
+# --- chunk_article -----------------------------------------------------------
+# The tests count tokens as words: one per word of the text, plus [CLS] and
+# [SEP]. Like the model's tokenizer, the count of texts joined by whitespace
+# is then the sum of their counts minus 2. With the title "T" and the
+# section "1 Intro" the header counts 5 tokens, so in a window of 20 the
+# text of a chunk has 15.
+
+
+def _count(text):
+    return len(text.split()) + 2
+
+
+def _block(order, text, kind="paragraph", path=("1 Intro",), anchor=None):
+    if anchor is None:
+        anchor = f"S1.p{order}"
+    return Block(kind=kind, section_path=path, anchor=anchor, order=order, text=text)
+
+
+def _chunks(blocks, source="html", title="T", abstract="An API abstract.", count=_count):
+    return chunk_article(
+        arxiv_id="2608.00001",
+        version=2,
+        title=title,
+        abstract=abstract,
+        source=source,
+        blocks=blocks,
+        count_tokens=count,
+        max_tokens=20,
+    )
+
+
+def _words(prefix, number):
+    return " ".join(f"{prefix}{i}" for i in range(number))
+
+
+def test_chunk_article_takes_every_kind_but_references_and_front_matter():
+    kinds = [
+        ("front_matter", ()),
+        ("abstract", ()),
+        ("paragraph", ("1 Intro",)),
+        ("footnote", ("1 Intro",)),
+        ("figure_caption", ("1 Intro",)),
+        ("table", ("1 Intro",)),
+        ("algorithm", ("1 Intro",)),
+        ("reference", ("References",)),
+    ]
+    blocks = [_block(i, kind, kind=kind, path=path) for i, (kind, path) in enumerate(kinds)]
+
+    texts = [chunk.text for chunk in _chunks(blocks)]
+
+    assert texts == ["abstract", "paragraph footnote figure_caption table algorithm"]
+
+
+def test_chunk_article_packs_the_blocks_of_a_section_up_to_the_budget():
+    blocks = [_block(1, _words("a", 6)), _block(2, _words("b", 6)), _block(3, _words("c", 6))]
+
+    chunks = _chunks(blocks)
+
+    assert [chunk.text for chunk in chunks] == [
+        f"{_words('a', 6)} {_words('b', 6)}",
+        _words("c", 6),
+    ]
+    assert [(chunk.first_block, chunk.last_block) for chunk in chunks] == [(1, 2), (3, 3)]
+
+
+def test_chunk_article_starts_a_new_chunk_at_every_section():
+    blocks = [_block(1, "one two", path=("1 Intro",)), _block(2, "three four", path=("2 Method",))]
+
+    assert [chunk.text for chunk in _chunks(blocks)] == ["one two", "three four"]
+
+
+def test_chunk_article_keeps_every_pdf_page_apart():
+    blocks = [
+        _block(1, "first page", kind="page", path=(), anchor="page=1"),
+        _block(2, "second page", kind="page", path=(), anchor="page=2"),
+    ]
+
+    chunks = _chunks(blocks, source="pdf")
+
+    assert [chunk.text for chunk in chunks] == ["first page", "second page"]
+    assert [chunk.anchors for chunk in chunks] == [("page=1",), ("page=2",)]
+
+
+def test_chunk_article_keeps_the_abstract_apart_from_text_outside_any_section():
+    blocks = [
+        _block(1, "The abstract.", kind="abstract", path=(), anchor=""),
+        _block(2, "A teaser figure.", kind="figure_caption", path=(), anchor="S0.F1"),
+    ]
+
+    assert [chunk.text for chunk in _chunks(blocks)] == ["The abstract.", "A teaser figure."]
+
+
+def test_chunk_article_carries_the_section_path_of_its_blocks():
+    blocks = [
+        _block(1, "Short.", path=("2 Method", "2.1 Data")),
+        _block(2, _words("w", 20), path=("3 Results",)),
+    ]
+
+    paths = [chunk.section_path for chunk in _chunks(blocks)]
+
+    assert paths == [("2 Method", "2.1 Data"), ("3 Results",), ("3 Results",)]
+
+
+def test_chunk_article_keeps_a_block_of_exactly_the_budget_whole():
+    text = _words("w", 15)
+
+    (chunk,) = _chunks([_block(1, text)])
+
+    assert (chunk.text, chunk.span) == (text, None)
+
+
+def test_chunk_article_writes_the_header_into_the_embedding_text_only():
+    blocks = [
+        _block(1, "Inside a section.", path=("2 Method", "2.1 Data")),
+        _block(2, "The abstract.", kind="abstract", path=(), anchor=""),
+    ]
+
+    chunks = _chunks(blocks, title="A  title\nover two lines")
+
+    assert [(chunk.text, chunk.embedding_text) for chunk in chunks] == [
+        ("Inside a section.", "A title over two lines\n\n2 Method > 2.1 Data\n\nInside a section."),
+        ("The abstract.", "A title over two lines\n\nThe abstract."),
+    ]
+
+
+def test_chunk_article_cuts_a_block_over_the_budget_into_even_parts_at_sentence_ends():
+    # 5 + 5 + 5 + 1 = 16 words over a budget of 15. Packing greedily would
+    # leave the last sentence alone; even parts take two sentences each.
+    text = "Aa bb cc dd ee. Ff gg hh ii jj. Kk ll mm nn oo. Done."
+    block = _block(1, text)
+
+    chunks = _chunks([block])
+
+    texts = [chunk.text for chunk in chunks]
+    assert texts == ["Aa bb cc dd ee. Ff gg hh ii jj.", "Kk ll mm nn oo. Done."]
+    assert [text[chunk.span[0] : chunk.span[1]] for chunk in chunks] == texts
+
+
+def test_chunk_article_cuts_a_table_between_rows():
+    text = "a1 | b1 | c1 ; a2 | b2 | c2 ; a3 | b3 | c3 ; a4 | b4 | c4"
+
+    chunks = _chunks([_block(1, text, kind="table", anchor="S1.T1")])
+
+    assert [chunk.text for chunk in chunks] == [
+        "a1 | b1 | c1 ; a2 | b2 | c2 ;",
+        "a3 | b3 | c3 ; a4 | b4 | c4",
+    ]
+
+
+def test_chunk_article_cuts_a_sentence_over_the_budget_between_words():
+    words = [f"w{i}" for i in range(20)]
+
+    chunks = _chunks([_block(1, " ".join(words))])
+
+    assert [chunk.text for chunk in chunks] == [" ".join(words[:10]), " ".join(words[10:])]
+
+
+def test_chunk_article_rejects_a_word_over_the_budget():
+    def count_characters(text):
+        return len("".join(text.split())) + 2
+
+    with pytest.raises(ValueError):
+        _chunks([_block(1, "x" * 30, path=())], count=count_characters)
+
+
+def test_chunk_article_rejects_a_header_that_fills_the_window():
+    with pytest.raises(ValueError):
+        _chunks([_block(1, "Some text.")], title=_words("t", 20))
+
+
+def test_chunk_article_rejects_token_counts_that_do_not_add_up():
+    def count_with_line_breaks(text):
+        return len(text.split()) + 2 + 5 * text.count("\n\n")
+
+    with pytest.raises(ValueError):
+        _chunks([_block(1, _words("a", 9))], count=count_with_line_breaks)
+
+
+def test_chunk_article_keeps_every_embedding_text_within_the_window():
+    blocks = [
+        _block(1, _words("a", 14)),
+        _block(2, _words("b", 15)),
+        _block(3, "Aa bb cc dd ee ff. Gg hh ii jj kk ll. Mm nn oo pp qq rr."),
+        _block(4, _words("c", 40), path=("2 Method",)),
+    ]
+
+    chunks = _chunks(blocks)
+
+    assert all(chunk.tokens == _count(chunk.embedding_text) <= 20 for chunk in chunks)
+
+
+def test_chunk_article_loses_and_adds_no_text():
+    blocks = [
+        _block(1, "Front.", kind="front_matter", path=()),
+        _block(2, "Abstract text here.", kind="abstract", path=(), anchor=""),
+        _block(3, _words("a", 12)),
+        _block(4, "Aa bb cc dd ee. Ff gg hh ii jj. Kk ll mm nn oo. Done."),
+        _block(5, "x1 | y1 ; x2 | y2 ; x3 | y3 ; x4 | y4 ; x5 | y5", kind="table", anchor="S1.T1"),
+        _block(6, _words("m", 30), path=("2 Method",)),
+        _block(7, "A ref.", kind="reference", path=("References",)),
+    ]
+    taken = [block for block in blocks if block.kind not in ("front_matter", "reference")]
+
+    chunks = _chunks(blocks)
+
+    assert " ".join(chunk.text for chunk in chunks) == " ".join(block.text for block in taken)
+
+
+def test_chunk_article_numbers_chunks_and_hashes_their_embedding_text():
+    chunks = _chunks([_block(1, "one"), _block(2, "two", path=("2 Method",))])
+
+    assert [(chunk.arxiv_id, chunk.version, chunk.ordinal) for chunk in chunks] == [
+        ("2608.00001", 2, 0),
+        ("2608.00001", 2, 1),
+    ]
+    assert [chunk.content_hash for chunk in chunks] == [
+        hashlib.sha256(chunk.embedding_text.encode("utf-8")).hexdigest() for chunk in chunks
+    ]
+
+
+def test_chunk_article_changes_every_hash_when_the_title_changes():
+    blocks = [_block(1, "one"), _block(2, "two", path=("2 Method",))]
+
+    before = [chunk.content_hash for chunk in _chunks(blocks, title="T")]
+    after = [chunk.content_hash for chunk in _chunks(blocks, title="U")]
+
+    assert all(old != new for old, new in zip(before, after, strict=True))
+
+
+def test_chunk_article_carries_the_anchors_and_orders_of_its_blocks():
+    blocks = [
+        _block(4, "A paragraph.", anchor="S1.p1"),
+        _block(5, "Its footnote.", kind="footnote", anchor="S1.p1"),
+        _block(6, "Next paragraph.", anchor="S1.p2"),
+    ]
+
+    (chunk,) = _chunks(blocks)
+
+    assert (chunk.anchors, chunk.first_block, chunk.last_block, chunk.span) == (
+        ("S1.p1", "S1.p2"),
+        4,
+        6,
+        None,
+    )
+
+
+def test_chunk_article_makes_a_version_without_text_from_title_and_abstract():
+    (chunk,) = _chunks([], source=None, abstract="An  abstract\nover two lines.")
+
+    assert (chunk.source, chunk.text, chunk.embedding_text) == (
+        "abstract",
+        "An abstract over two lines.",
+        "T\n\nAn abstract over two lines.",
+    )
+    assert (chunk.anchors, chunk.first_block, chunk.last_block, chunk.span) == (
+        (),
+        None,
+        None,
+        None,
+    )
+
+
+def test_chunk_article_cuts_an_abstract_over_the_budget():
+    abstract = "Aa bb cc dd ee ff gg hh ii. Jj kk ll mm nn oo pp qq rr ss."
+
+    chunks = _chunks([], source=None, abstract=abstract)
+
+    texts = [chunk.text for chunk in chunks]
+    assert texts == ["Aa bb cc dd ee ff gg hh ii.", "Jj kk ll mm nn oo pp qq rr ss."]
+    assert [abstract[chunk.span[0] : chunk.span[1]] for chunk in chunks] == texts
+
+
+@pytest.mark.parametrize("abstract", [None, "", " \n "], ids=["none", "empty", "blank"])
+def test_chunk_article_gives_no_chunks_to_a_version_without_text_or_abstract(abstract):
+    assert _chunks([], source=None, abstract=abstract) == []
+
+
+def test_chunk_article_leaves_the_api_abstract_out_when_the_version_has_text():
+    texts = [chunk.text for chunk in _chunks([_block(1, "Body.")], abstract="The API abstract.")]
+
+    assert texts == ["Body."]
+
+
+@pytest.mark.parametrize(
+    ("source", "kind", "expected"),
+    [
+        ("pdf", "page", ["Aa bb cc $5. Dd ee ff gg hh.", "Ii jj kk $7. Ll mm nn oo pp."]),
+        ("html", "paragraph", ["Aa bb cc $5. Dd ee ff gg hh. Ii jj kk $7.", "Ll mm nn oo pp."]),
+    ],
+    ids=["pdf-has-no-formulas", "html-reads-a-pair-as-a-formula"],
+)
+def test_chunk_article_reads_dollar_signs_as_its_source_writes_them(source, kind, expected):
+    # Without a section path the header is the title alone, so the budget is 17.
+    text = "Aa bb cc $5. Dd ee ff gg hh. Ii jj kk $7. Ll mm nn oo pp."
+
+    chunks = _chunks([_block(1, text, kind=kind, path=())], source=source)
+
+    assert [chunk.text for chunk in chunks] == expected

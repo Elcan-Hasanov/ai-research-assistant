@@ -1,6 +1,281 @@
-"""Chunking: cutting block text at sentence ends and packing pieces into chunks."""
+"""Chunking: cutting an article version's text into the units retrieval searches.
+
+chunk_article is the stage: it takes the blocks extract_article_text gives,
+or the API abstract when a version has no text, and returns the chunks with
+where each came from. The functions below it are its parts.
+"""
+
+import hashlib
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from itertools import accumulate, groupby
+
+from indexing.extracted_text import Block, normalize_text
 
 ABBREVIATIONS = ("et al.", "Fig.", "Eq.", "e.g.", "i.e.", "vs.", "cf.")
+# The kinds chunks are made of; references and front matter are left out.
+INCLUDED_KINDS = frozenset(
+    {"abstract", "paragraph", "footnote", "figure_caption", "table", "algorithm", "page"}
+)
+# Kinds whose text is rows joined by " ; ": they are cut between rows.
+ROW_KINDS = frozenset({"table", "algorithm"})
+# count_tokens counts [CLS] and [SEP] once in every text, so the count of
+# texts joined by whitespace is the sum of their counts minus this.
+SPECIAL_TOKENS = 2
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """One unit retrieval searches, and where in the article it came from.
+
+    text is what is stored and shown. embedding_text is the header (the
+    title, and the section path when there is one) and the text: the
+    model's input, which counts tokens. first_block and last_block are the
+    orders of the first and last block the text comes from and anchors their
+    anchors; span is set when the chunk is a part of one block, so that
+    block.text[start:end] == text. A version without text gets chunks from
+    the API abstract: source "abstract", no blocks, and a span, if any, into
+    the normalised abstract.
+    """
+
+    arxiv_id: str
+    version: int
+    ordinal: int
+    source: str
+    section_path: tuple[str, ...]
+    anchors: tuple[str, ...]
+    first_block: int | None
+    last_block: int | None
+    span: tuple[int, int] | None
+    text: str
+    embedding_text: str
+    tokens: int
+    content_hash: str
+
+
+@dataclass(frozen=True)
+class _Draft:
+    """A chunk before its number and counts: header, place and text."""
+
+    header: str
+    section_path: tuple[str, ...]
+    blocks: tuple[Block, ...]
+    span: tuple[int, int] | None
+    text: str
+
+
+def chunk_article(
+    *,
+    arxiv_id: str,
+    version: int,
+    title: str,
+    abstract: str | None,
+    source: str | None,
+    blocks: Sequence[Block],
+    count_tokens: Callable[[str], int],
+    max_tokens: int,
+) -> list[Chunk]:
+    """The chunks of one article version, in reading order.
+
+    source and blocks are what extract_article_text gave. With a source the
+    chunks are cut from the blocks and the API abstract is not used; without
+    one they come from the title and the API abstract, and a version with
+    neither gets none. Every embedding_text counts at most max_tokens.
+    ValueError means a broken assumption: a word or a header too long for
+    the window, or token counts that do not add up.
+    """
+    if source is None:
+        drafts = _abstract_drafts(title, abstract, count_tokens, max_tokens)
+        chunk_source = "abstract"
+    else:
+        drafts = _block_drafts(title, source, blocks, count_tokens, max_tokens)
+        chunk_source = source
+    return [
+        _chunk(arxiv_id, version, ordinal, chunk_source, draft, count_tokens, max_tokens)
+        for ordinal, draft in enumerate(drafts)
+    ]
+
+
+def _block_drafts(
+    title: str,
+    source: str,
+    blocks: Sequence[Block],
+    count_tokens: Callable[[str], int],
+    max_tokens: int,
+) -> Iterator[_Draft]:
+    included = [block for block in blocks if block.kind in INCLUDED_KINDS]
+    formulas = source != "pdf"
+    for _, section in groupby(included, key=_section_key(source)):
+        section = list(section)
+        header = _header(title, section[0].section_path)
+        budget = _budget(header, count_tokens, max_tokens)
+        yield from _section_drafts(header, section, budget, count_tokens, formulas)
+
+
+def _section_key(source: str) -> Callable[[Block], object]:
+    """A chunk never crosses a page of a PDF or a section of an HTML page.
+
+    The abstract is a section of its own, though its path is empty.
+    """
+    if source == "pdf":
+        return lambda block: block.order
+    return lambda block: (block.kind == "abstract", block.section_path)
+
+
+def _header(title: str, section_path: tuple[str, ...]) -> str:
+    """The title, and below it the section path when there is one."""
+    parts = [normalize_text(title)]
+    if section_path:
+        parts.append(" > ".join(section_path))
+    return "\n\n".join(parts)
+
+
+def _budget(header: str, count_tokens: Callable[[str], int], max_tokens: int) -> int:
+    """The tokens left in the window for text once the header is in it."""
+    budget = max_tokens - count_tokens(header)
+    if budget <= 0:
+        raise ValueError(f"the header alone fills the window of {max_tokens} tokens")
+    return budget
+
+
+def _section_drafts(
+    header: str,
+    section: list[Block],
+    budget: int,
+    count_tokens: Callable[[str], int],
+    formulas: bool,
+) -> Iterator[_Draft]:
+    """Blocks that fit are packed up to the budget; a block over it is cut alone."""
+    fitting: list[tuple[Block, int]] = []
+    for block in section:
+        count = count_tokens(block.text) - SPECIAL_TOKENS
+        if count <= budget:
+            fitting.append((block, count))
+            continue
+        yield from _packed(header, fitting, budget)
+        fitting = []
+        for span, text in _parts(block.text, block.kind, budget, count_tokens, formulas):
+            yield _Draft(header, block.section_path, (block,), span, text)
+    yield from _packed(header, fitting, budget)
+
+
+def _packed(header: str, fitting: list[tuple[Block, int]], budget: int) -> Iterator[_Draft]:
+    """Whole consecutive blocks, packed greedily up to the budget."""
+    for start, end in pack([count for _, count in fitting], budget):
+        blocks = tuple(block for block, _ in fitting[start:end])
+        text = " ".join(block.text for block in blocks)
+        yield _Draft(header, blocks[0].section_path, blocks, None, text)
+
+
+def _parts(
+    text: str,
+    kind: str,
+    budget: int,
+    count_tokens: Callable[[str], int],
+    formulas: bool,
+) -> Iterator[tuple[tuple[int, int], str]]:
+    """The parts of a text over the budget, with where each starts and ends."""
+    pieces = _pieces(text, kind, budget, count_tokens, formulas)
+    starts = list(accumulate((len(piece) + 1 for piece, _ in pieces), initial=0))
+    for start, end in _even_ranges([count for _, count in pieces], budget):
+        span = (starts[start], starts[end] - 1)
+        yield span, text[span[0] : span[1]]
+
+
+def _pieces(
+    text: str,
+    kind: str,
+    budget: int,
+    count_tokens: Callable[[str], int],
+    formulas: bool,
+) -> list[tuple[str, int]]:
+    """Sentences, or rows of a table or algorithm; the words of a piece still over the budget.
+
+    Every cut is a single space, so " ".join of the pieces is the text.
+    """
+    if kind in ROW_KINDS:
+        first = _rows(text)
+    else:
+        first = split_sentences(text, formulas=formulas)
+    pieces = []
+    for piece in first:
+        count = count_tokens(piece) - SPECIAL_TOKENS
+        if count <= budget:
+            pieces.append((piece, count))
+        else:
+            pieces.extend((word, count_tokens(word) - SPECIAL_TOKENS) for word in piece.split(" "))
+    return pieces
+
+
+def _rows(text: str) -> list[str]:
+    """The rows of a table or the lines of an algorithm, each with its " ;"."""
+    rows = text.split(" ; ")
+    return [row + " ;" for row in rows[:-1]] + [rows[-1]]
+
+
+def _even_ranges(counts: list[int], budget: int) -> list[tuple[int, int]]:
+    """As few ranges as pack makes within the budget, the largest as small as it can be.
+
+    A smaller budget never gives pack fewer ranges, so the smallest budget
+    that still gives that many is found by halving the gap.
+    """
+    fewest = len(pack(counts, budget))
+    low, high = max(counts), budget
+    while low < high:
+        middle = (low + high) // 2
+        if len(pack(counts, middle)) <= fewest:
+            high = middle
+        else:
+            low = middle + 1
+    return pack(counts, low)
+
+
+def _abstract_drafts(
+    title: str,
+    abstract: str | None,
+    count_tokens: Callable[[str], int],
+    max_tokens: int,
+) -> list[_Draft]:
+    """A version without text: chunks of the title and the API abstract."""
+    text = normalize_text(abstract or "")
+    if not text:
+        return []
+    header = normalize_text(title)
+    budget = _budget(header, count_tokens, max_tokens)
+    if count_tokens(text) - SPECIAL_TOKENS <= budget:
+        return [_Draft(header, (), (), None, text)]
+    parts = _parts(text, "abstract", budget, count_tokens, formulas=True)
+    return [_Draft(header, (), (), span, part) for span, part in parts]
+
+
+def _chunk(
+    arxiv_id: str,
+    version: int,
+    ordinal: int,
+    source: str,
+    draft: _Draft,
+    count_tokens: Callable[[str], int],
+    max_tokens: int,
+) -> Chunk:
+    embedding_text = f"{draft.header}\n\n{draft.text}"
+    tokens = count_tokens(embedding_text)
+    if tokens > max_tokens:
+        raise ValueError(f"chunk {ordinal} counts {tokens} tokens, over the window of {max_tokens}")
+    return Chunk(
+        arxiv_id=arxiv_id,
+        version=version,
+        ordinal=ordinal,
+        source=source,
+        section_path=draft.section_path,
+        anchors=tuple(dict.fromkeys(block.anchor for block in draft.blocks if block.anchor)),
+        first_block=draft.blocks[0].order if draft.blocks else None,
+        last_block=draft.blocks[-1].order if draft.blocks else None,
+        span=draft.span,
+        text=draft.text,
+        embedding_text=embedding_text,
+        tokens=tokens,
+        content_hash=hashlib.sha256(embedding_text.encode("utf-8")).hexdigest(),
+    )
 
 
 def split_sentences(text: str, *, formulas: bool) -> list[str]:
