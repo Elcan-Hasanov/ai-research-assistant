@@ -154,7 +154,11 @@ def _section_drafts(
             continue
         yield from _packed(header, fitting, budget)
         fitting = []
-        for span, text in _parts(block.text, block.kind, budget, count_tokens, formulas):
+        try:
+            parts = list(_parts(block.text, block.kind, budget, count_tokens, formulas))
+        except ValueError as error:
+            raise ValueError(f"block {block.order} at #{block.anchor}: {error}") from error
+        for span, text in parts:
             yield _Draft(header, block.section_path, (block,), span, text)
     yield from _packed(header, fitting, budget)
 

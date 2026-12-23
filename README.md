@@ -44,8 +44,8 @@ app/
 └── services/         Retrieval and generation orchestration
 
 indexing/             The offline indexing path, run from scripts and never imported
-                      by app/: the arXiv API client, full-text acquisition and
-                      text extraction
+                      by app/: the arXiv API client, full-text acquisition,
+                      text extraction and chunking
 migrations/           Numbered, forward-only SQL migrations
 scripts/              Operational and laboratory scripts (migrate, ingest, backfill, full text, measure_*)
 tests/                Integration and unit tests
@@ -337,6 +337,17 @@ python -m scripts.measure_text_extraction --review-dir ../v5.3-review
 ```
 
 It writes a report, the eye-review files — each reviewed page's blocks next to a copy of its stored file — and every hidden and small piece of text to the review directory, which has to lie outside the repository and be new or empty. Nothing is written to the database.
+
+### Chunking
+
+An article version's blocks are cut into chunks, the units the answering path will search (`indexing/chunking.py`). A chunk holds consecutive blocks of one section, or text of one page of a PDF, up to the 512 tokens the embedding model reads; a longer block is cut between its sentences or its rows. The title and the section path stand above the text when it is embedded and are not stored with it. Every chunk carries its article, version and number, a hash of its embedding text, and the anchors of its blocks, which link back to arXiv. A version without text gets one from its title and abstract. Chunks are not stored yet. The measurement runs on the same sample, twice, since two runs have to give the same digest:
+
+```bash
+python -m scripts.measure_chunking --review-dir ../v5.4-review/run1
+python -m scripts.measure_chunking --review-dir ../v5.4-review/run2
+```
+
+Each run writes a report, one line per article, and the cuts to read by eye to its review directory, under the same conditions as above, and nothing to the database. The report gives the results of the rules written before the run, the chunks per article, the tokens per chunk and an estimate for the whole corpus.
 
 ---
 

@@ -305,7 +305,7 @@ def test_chunk_article_rejects_a_word_over_the_budget():
     def count_characters(text):
         return len("".join(text.split())) + 2
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="block 1 at #S1.p1"):
         _chunks([_block(1, "x" * 30, path=())], count=count_characters)
 
 

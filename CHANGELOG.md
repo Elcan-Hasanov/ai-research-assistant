@@ -13,8 +13,8 @@ behind a release, with the measurements that settled them, are in
 ## [Unreleased]
 
 The first parts of v5.0: the raw full text of a sample of the corpus, fetched
-from arXiv by version and kept as arXiv served it, and the text extracted
-from it. The decisions behind them are in
+from arXiv by version and kept as arXiv served it, the text extracted from
+it, and the chunks cut from that text. The decisions behind them are in
 [`docs/decisions/v5.0.md`](docs/decisions/v5.0.md).
 
 ### Added
@@ -59,10 +59,12 @@ from it. The decisions behind them are in
   five live tests of the arXiv behaviour the code relies on
 - `httpx` as a direct dependency
 - `indexing/extracted_text.py`: `Block`, `Extraction`, `HiddenText` and
-  `SmallText`, the shape both extractions return, and `normalize_text`
+  `SmallText`, the shape both extractions return, and `normalize_text`: NFC,
+  single spaces and no NUL
 - `indexing/html_text.py`: `extract_html`, the blocks of an arXiv HTML page
   in reading order — each with its kind, section path and anchor — with
-  formulas once as TeX, every table as rows of cells, references without
+  formulas once as TeX, a dollar sign in the text as `\$`, every table as
+  rows of cells, references without
   LaTeXML's links and back-references, hidden text left out and recorded,
   colours read from LaTeXML oxide's variables too and not judged inside a
   drawing, and the blocks with a LaTeXML conversion error listed
@@ -84,10 +86,23 @@ from it. The decisions behind them are in
   not stored yet
 - `ArticleRepository.fetch_snapshot_content`: a unit's stored bytes, `None`
   when arXiv has none in that format, and `LookupError` when no row holds it
+- `indexing/chunking.py`: `chunk_article`, which cuts an article version's
+  blocks into chunks of at most the embedding model's window — never across a
+  section or a PDF page, a longer block between its sentences or rows — each
+  with its identity, its place in the article and the hash of its embedding
+  text; a version without text gets its title and abstract
+- `indexing/chunk_measurement.py`: the chunking measurement's rules without
+  I/O — the window, the text covered, the digest two runs must share, the
+  cuts and what they stand between, and the estimate for the corpus
+- `scripts/measure_chunking.py`: measures chunking on the acquisition sample
+  and on every abstract of the corpus, and writes the report and the cuts to
+  read to a directory outside the repository; the exit code is 1 when a rule
+  does not hold
 - Tests: `test_extracted_text.py`, `test_html_text.py`, `test_pdf_text.py`,
   `test_hidden_text.py`, `test_article_text.py`,
-  `test_extraction_measurement.py` and `test_repository_snapshot_content.py`,
-  on made-up articles: a LaTeXML 0.8.8 page and two pdfTeX PDFs in
+  `test_extraction_measurement.py`, `test_repository_snapshot_content.py`,
+  `test_chunking.py` and `test_chunk_measurement.py`, on made-up articles: a
+  LaTeXML 0.8.8 page and two pdfTeX PDFs in
   `tests/fixtures/`, each with the LaTeX it was made from, and short pages in
   the markup of LaTeXML oxide, arXiv's converter
 - `pypdf` as a direct dependency
