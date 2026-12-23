@@ -148,9 +148,9 @@ def _section_drafts(
     """Blocks that fit are packed up to the budget; a block over it is cut alone."""
     fitting: list[tuple[Block, int]] = []
     for block in section:
-        count = count_tokens(block.text) - SPECIAL_TOKENS
-        if count <= budget:
-            fitting.append((block, count))
+        block_tokens = count_tokens(block.text) - SPECIAL_TOKENS
+        if block_tokens <= budget:
+            fitting.append((block, block_tokens))
             continue
         yield from _packed(header, fitting, budget)
         fitting = []
@@ -165,7 +165,7 @@ def _section_drafts(
 
 def _packed(header: str, fitting: list[tuple[Block, int]], budget: int) -> Iterator[_Draft]:
     """Whole consecutive blocks, packed greedily up to the budget."""
-    for start, end in pack([count for _, count in fitting], budget):
+    for start, end in pack([tokens for _, tokens in fitting], budget):
         blocks = tuple(block for block, _ in fitting[start:end])
         text = " ".join(block.text for block in blocks)
         yield _Draft(header, blocks[0].section_path, blocks, None, text)
@@ -180,9 +180,10 @@ def _parts(
 ) -> Iterator[tuple[tuple[int, int], str]]:
     """The parts of a text over the budget, with where each starts and ends."""
     pieces = _pieces(text, kind, budget, count_tokens, formulas)
-    starts = list(accumulate((len(piece) + 1 for piece, _ in pieces), initial=0))
-    for start, end in _even_ranges([count for _, count in pieces], budget):
-        span = (starts[start], starts[end] - 1)
+    # positions[i] is where piece i starts in the text.
+    positions = list(accumulate((len(piece) + 1 for piece, _ in pieces), initial=0))
+    for start, end in _even_ranges([tokens for _, tokens in pieces], budget):
+        span = (positions[start], positions[end] - 1)
         yield span, text[span[0] : span[1]]
 
 
@@ -200,22 +201,23 @@ def _pieces(
     is a single space, so " ".join of the pieces is the text.
     """
     if kind in ROW_KINDS:
-        first = _rows(text)
+        sentences_or_rows = _rows(text)
     else:
-        first = split_sentences(text, formulas=formulas)
+        sentences_or_rows = split_sentences(text, formulas=formulas)
     pieces = []
-    for piece in first:
-        count = count_tokens(piece) - SPECIAL_TOKENS
-        if count <= budget:
-            pieces.append((piece, count))
+    for piece in sentences_or_rows:
+        piece_tokens = count_tokens(piece) - SPECIAL_TOKENS
+        if piece_tokens <= budget:
+            pieces.append((piece, piece_tokens))
             continue
         for word in split_words(piece, formulas=formulas):
-            count = count_tokens(word) - SPECIAL_TOKENS
-            if count <= budget:
-                pieces.append((word, count))
+            word_tokens = count_tokens(word) - SPECIAL_TOKENS
+            if word_tokens <= budget:
+                pieces.append((word, word_tokens))
             else:
                 pieces.extend(
-                    (part, count_tokens(part) - SPECIAL_TOKENS) for part in word.split(" ")
+                    (fragment, count_tokens(fragment) - SPECIAL_TOKENS)
+                    for fragment in word.split(" ")
                 )
     return pieces
 
@@ -226,21 +228,21 @@ def _rows(text: str) -> list[str]:
     return [row + " ;" for row in rows[:-1]] + [rows[-1]]
 
 
-def _even_ranges(counts: list[int], budget: int) -> list[tuple[int, int]]:
+def _even_ranges(token_counts: list[int], budget: int) -> list[tuple[int, int]]:
     """As few ranges as pack makes within the budget, the largest as small as it can be.
 
     A smaller budget never gives pack fewer ranges, so the smallest budget
     that still gives that many is found by halving the gap.
     """
-    fewest = len(pack(counts, budget))
-    low, high = max(counts), budget
+    fewest = len(pack(token_counts, budget))
+    low, high = max(token_counts), budget
     while low < high:
         middle = (low + high) // 2
-        if len(pack(counts, middle)) <= fewest:
+        if len(pack(token_counts, middle)) <= fewest:
             high = middle
         else:
             low = middle + 1
-    return pack(counts, low)
+    return pack(token_counts, low)
 
 
 def _abstract_drafts(
@@ -301,7 +303,7 @@ def split_sentences(text: str, *, formulas: bool) -> list[str]:
     """
     sentences = []
     start = 0
-    space = -1
+    space = -1  # the position of the space after the word
     for word, following in pairwise(split_words(text, formulas=formulas)):
         space += len(word) + 1
         if (
@@ -358,28 +360,28 @@ def _follows_abbreviation(text: str, space: int) -> bool:
     return False
 
 
-def pack(counts: list[int], budget: int) -> list[tuple[int, int]]:
+def pack(token_counts: list[int], budget: int) -> list[tuple[int, int]]:
     """Group consecutive token counts into ranges that stay within the budget.
 
-    Each range is (start, end), the pieces counts[start:end], and the ranges
-    cover every piece in order. A range is filled greedily: it closes only
-    when the next piece would take its total over the budget. A piece over
-    the budget raises ValueError, as no range could hold it.
+    Each range is (start, end), the pieces token_counts[start:end], and the
+    ranges cover every piece in order. A range is filled greedily: it closes
+    only when the next piece would take its total over the budget. A piece
+    over the budget raises ValueError, as no range could hold it.
     """
     start = 0
     total = 0
     result = []
 
-    for index, count in enumerate(counts):
-        if count > budget:
-            raise ValueError(f"piece {index} has {count} tokens, over the budget of {budget}")
-        if total + count > budget:
+    for index, tokens in enumerate(token_counts):
+        if tokens > budget:
+            raise ValueError(f"piece {index} has {tokens} tokens, over the budget of {budget}")
+        if total + tokens > budget:
             result.append((start, index))
             start = index
             total = 0
-        total += count
+        total += tokens
 
-    if start < len(counts):
-        result.append((start, len(counts)))
+    if start < len(token_counts):
+        result.append((start, len(token_counts)))
 
     return result
