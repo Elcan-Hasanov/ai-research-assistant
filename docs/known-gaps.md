@@ -225,6 +225,34 @@ Open since v5.0.
   extraction meets at one look, so one sentence can make several records;
   the counts are pieces, not sentences. Trigger: a decision that needs to
   count sentences.
+- **pypdf's warnings on two PDFs have not been followed up.** In 2608.18758
+  and 2608.07953 it ignores objects the file points to wrongly, and in the
+  second it cannot fully read the encoding of embedded CFF fonts, since
+  fontTools is not installed. Whether any text is lost or wrong there has not
+  been checked. Trigger: text missing from a PDF's chunks, or wrong
+  characters in them.
+
+## Chunking and embedding
+
+Open since v5.0.
+
+- **Some chunks hold very little text.** Sections are never joined, so a
+  tenth of the chunks from HTML have 77 tokens of text or fewer, and the
+  smallest has one. The header, about 33 tokens, then makes up much of what
+  is embedded, and such a chunk can match a question by its title alone.
+  Trigger: the retrieval measurement finding such chunks above passages that
+  answer.
+- **Only seven abbreviations are known.** After any other before an uppercase
+  letter, such as "Sec. IV" or "Dr. Smith", a sentence is taken to end, and a
+  chunk can be cut there. None of the ten cuts read by eye fell at one, which
+  leaves up to 26% possible. Trigger: such a cut in a chunk that was
+  retrieved or cited.
+- **Eighteen article vectors miss the end of their abstract.** On the
+  paper-finding path, the title and abstract of 18 of the 5,002 articles
+  exceed the embedding model's 512 tokens, the longest with 761, and the
+  model drops the rest without a warning. Lexical search reads the whole
+  abstract. Trigger: semantic search missing an article whose abstract
+  answers only at its end, or an embedding model with another window.
 
 ## Corpus and evaluation
 
