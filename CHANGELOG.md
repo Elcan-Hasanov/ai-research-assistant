@@ -88,9 +88,10 @@ it, and the chunks cut from that text. The decisions behind them are in
   when arXiv has none in that format, and `LookupError` when no row holds it
 - `indexing/chunking.py`: `chunk_article`, which cuts an article version's
   blocks into chunks of at most the embedding model's window — never across a
-  section or a PDF page, a longer block between its sentences or rows — each
-  with its identity, its place in the article and the hash of its embedding
-  text; a version without text gets its title and abstract
+  section or a PDF page, a longer block between its sentences or rows, a
+  formula that fits kept whole — each with its identity, its place in the
+  article and the hash of its embedding text; a version without text gets its
+  title and abstract
 - `indexing/chunk_measurement.py`: the chunking measurement's rules without
   I/O — the window, the text covered, the digest two runs must share, the
   cuts and what they stand between, and the estimate for the corpus

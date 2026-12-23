@@ -2,7 +2,7 @@ import hashlib
 
 import pytest
 
-from indexing.chunking import chunk_article, pack, split_sentences
+from indexing.chunking import chunk_article, pack, split_sentences, split_words
 from indexing.extracted_text import Block
 
 
@@ -101,8 +101,27 @@ def test_split_sentences_reads_every_dollar_sign_as_text_without_formulas():
     ids=["mixed-rules", "escaped-dollar-signs", "odd-number-of-dollar-signs"],
 )
 @pytest.mark.parametrize("formulas", [True, False], ids=["formulas", "no-formulas"])
-def test_split_sentences_loses_and_adds_nothing(text, formulas):
-    assert " ".join(split_sentences(text, formulas=formulas)) == text
+@pytest.mark.parametrize("split", [split_sentences, split_words])
+def test_splitting_loses_and_adds_nothing(split, text, formulas):
+    assert " ".join(split(text, formulas=formulas)) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("$a + b$ is the loss", ["$a + b$", "is", "the", "loss"]),
+        ("The loss $a + b$ drops", ["The", "loss", "$a + b$", "drops"]),
+        ("The loss is $a + b$", ["The", "loss", "is", "$a + b$"]),
+        (r"It costs \$5 or \$7", ["It", "costs", r"\$5", "or", r"\$7"]),
+    ],
+    ids=["formula-first", "formula-in-the-middle", "formula-last", "escaped-dollar-signs"],
+)
+def test_split_words_keeps_a_formula_as_one_word(text, expected):
+    assert split_words(text, formulas=True) == expected
+
+
+def test_split_words_reads_every_dollar_sign_as_text_without_formulas():
+    assert split_words("It costs $5 or $7", formulas=False) == ["It", "costs", "$5", "or", "$7"]
 
 
 @pytest.mark.parametrize(
@@ -255,6 +274,18 @@ def test_chunk_article_keeps_a_block_of_exactly_the_budget_whole():
     assert (chunk.text, chunk.span) == (text, None)
 
 
+def test_chunk_article_keeps_a_sentence_of_exactly_the_budget_whole():
+    sentences = [
+        "We start here.",
+        "Every step then moves all the weights of the network a little along the gradient.",
+        "Then it stops.",
+    ]
+
+    chunks = _chunks([_block(1, " ".join(sentences))])
+
+    assert [chunk.text for chunk in chunks] == sentences
+
+
 def test_chunk_article_writes_the_header_into_the_embedding_text_only():
     blocks = [
         _block(1, "Inside a section.", path=("2 Method", "2.1 Data")),
@@ -299,6 +330,56 @@ def test_chunk_article_cuts_a_sentence_over_the_budget_between_words():
     chunks = _chunks([_block(1, " ".join(words))])
 
     assert [chunk.text for chunk in chunks] == [" ".join(words[:10]), " ".join(words[10:])]
+
+
+def test_chunk_article_leaves_a_formula_that_fits_whole_between_words():
+    # 21 words: the evenest cut would fall after the 11th, "$w".
+    text = "We move every weight of the network by one step $w - r * g$ at the end of each epoch"
+
+    chunks = _chunks([_block(1, text)])
+
+    assert [chunk.text for chunk in chunks] == [
+        "We move every weight of the network by one step",
+        "$w - r * g$ at the end of each epoch",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "Here $y = a + b + c + d + e + f + g$ holds",
+            ["Here", "$y = a + b + c + d + e + f + g$", "holds"],
+        ),
+        (
+            "Here $2 y = a + b + c + d + e + f + g$ holds",
+            ["Here $2 y = a + b + c", "+ d + e + f + g$ holds"],
+        ),
+    ],
+    ids=["exactly-the-budget", "one-token-over"],
+)
+def test_chunk_article_cuts_inside_a_formula_only_when_it_is_over_the_budget(text, expected):
+    assert [chunk.text for chunk in _chunks([_block(1, text)])] == expected
+
+
+def test_chunk_article_cuts_between_words_after_an_unpaired_dollar_sign():
+    words = ["It", "costs", "$5", *(f"w{i}" for i in range(17))]
+
+    chunks = _chunks([_block(1, " ".join(words))])
+
+    assert [chunk.text for chunk in chunks] == [" ".join(words[:10]), " ".join(words[10:])]
+
+
+def test_chunk_article_cuts_a_pdf_page_between_words_whatever_its_dollar_signs():
+    # The even cut, after the 10th word, falls between the two dollar signs.
+    text = "We paid $5 for every hour of the first run and then only $7 for all the later ones"
+
+    chunks = _chunks([_block(1, text, kind="page", path=())], source="pdf")
+
+    assert [chunk.text for chunk in chunks] == [
+        "We paid $5 for every hour of the first run",
+        "and then only $7 for all the later ones",
+    ]
 
 
 def test_chunk_article_rejects_a_word_over_the_budget():

@@ -8,7 +8,7 @@ where each came from. The functions below it are its parts.
 import hashlib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from itertools import accumulate, groupby
+from itertools import accumulate, groupby, pairwise
 
 from indexing.extracted_text import Block, normalize_text
 
@@ -195,7 +195,9 @@ def _pieces(
 ) -> list[tuple[str, int]]:
     """Sentences, or rows of a table or algorithm; the words of a piece still over the budget.
 
-    Every cut is a single space, so " ".join of the pieces is the text.
+    A formula is one word, and only a formula over the budget by itself is
+    split at its own spaces: pack takes no piece over the budget. Every cut
+    is a single space, so " ".join of the pieces is the text.
     """
     if kind in ROW_KINDS:
         first = _rows(text)
@@ -206,8 +208,15 @@ def _pieces(
         count = count_tokens(piece) - SPECIAL_TOKENS
         if count <= budget:
             pieces.append((piece, count))
-        else:
-            pieces.extend((word, count_tokens(word) - SPECIAL_TOKENS) for word in piece.split(" "))
+            continue
+        for word in split_words(piece, formulas=formulas):
+            count = count_tokens(word) - SPECIAL_TOKENS
+            if count <= budget:
+                pieces.append((word, count))
+            else:
+                pieces.extend(
+                    (part, count_tokens(part) - SPECIAL_TOKENS) for part in word.split(" ")
+                )
     return pieces
 
 
@@ -286,31 +295,46 @@ def split_sentences(text: str, *, formulas: bool) -> list[str]:
     """Split text at sentence ends, losing and adding nothing.
 
     A cut is a space after ".", "?" or "!" that comes before an uppercase
-    letter, follows none of ABBREVIATIONS and is not inside a formula.
-    With formulas=True the text is read as TeX reads it: "$" opens or closes
-    a formula and "\\$" is a dollar sign, as the HTML extraction and arXiv's
-    abstracts write them. PDF text has no formulas, so there every "$" is an
-    ordinary character. For every text,
-    " ".join(split_sentences(text, formulas=...)) == text.
+    letter, follows none of ABBREVIATIONS and is not inside a formula:
+    sentences are built from split_words, where a formula is one word. For
+    every text, " ".join(split_sentences(text, formulas=...)) == text.
     """
     sentences = []
+    start = 0
+    space = -1
+    for word, following in pairwise(split_words(text, formulas=formulas)):
+        space += len(word) + 1
+        if (
+            word.endswith((".", "?", "!"))
+            and following[:1].isupper()
+            and not _follows_abbreviation(text, space)
+        ):
+            sentences.append(text[start:space])
+            start = space + 1
+    sentences.append(text[start:])
+    return sentences
+
+
+def split_words(text: str, *, formulas: bool) -> list[str]:
+    """Split text at its spaces, a formula counting as one word.
+
+    With formulas=True the text is read as TeX reads it: "$" opens or closes
+    a formula and "\\$" is a dollar sign, as the HTML extraction and arXiv's
+    abstracts write them. An unpaired "$" makes the rest of the text one
+    word. PDF text has no formulas, so there every "$" is an ordinary
+    character. For every text, " ".join(split_words(text, formulas=...)) == text.
+    """
+    words = []
     start = 0
     inside_formula = False
     for i, char in enumerate(text):
         if char == "$" and formulas and not _is_escaped(text, i):
             inside_formula = not inside_formula
-        elif (
-            char == " "
-            and not inside_formula
-            and i > 0
-            and text[i - 1] in ".?!"
-            and text[i + 1 : i + 2].isupper()
-            and not _follows_abbreviation(text, i)
-        ):
-            sentences.append(text[start:i])
+        elif char == " " and not inside_formula:
+            words.append(text[start:i])
             start = i + 1
-    sentences.append(text[start:])
-    return sentences
+    words.append(text[start:])
+    return words
 
 
 def _is_escaped(text: str, position: int) -> bool:
