@@ -254,6 +254,26 @@ Open since v5.0.
   abstract. Trigger: semantic search missing an article whose abstract
   answers only at its end, or an embedding model with another window.
 
+## Retrieval
+
+Open since v3.0, found on 25 December 2026.
+
+- **Semantic search cannot use its vector index.** The query orders by
+  distance and then by `arxiv_id`. PostgreSQL 16 can sort a B-tree index's
+  rows further by another column, but not those of an index ordered by a
+  distance operator, so it never considers the HNSW index; the release notes
+  of 17 lift this for GiST and SP-GiST, and HNSW there has not been tried. The
+  table is scanned whole at any size: tried with pgvector 0.8.6 and random
+  vectors, it still was at 335,084 rows. Ordered by the distance alone, the
+  query took the index somewhere between 3,000 and 4,000 rows. v3.0's
+  changelog read the scan at 5,000 rows as a matter of size, and that reading
+  was wrong. Nothing suffers yet: scanning today's 5,002 rows takes
+  milliseconds. Trigger: semantic search over chunks.
+- **`scripts/measure_ann_index.py` takes any index for the vector index.** Its
+  verdict on the forced plan looks for "Index Scan" in the plan's text, which
+  a scan of the primary key prints too, and so it called the index usable.
+  Trigger: the next use of the script.
+
 ## Corpus and evaluation
 
 Open since v5.0.
