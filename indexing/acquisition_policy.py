@@ -13,7 +13,7 @@ from enum import Enum, auto
 from typing import NamedTuple
 
 # The formats arXiv serves for a version: HTML, PDF and the e-print source.
-# A run requests them in this order.
+# A run that wants every format requests them in this order.
 FORMATS = ("html", "pdf", "source")
 
 # Attempts per unit, and the first wait, doubled after each failure. Borrowed,
@@ -85,19 +85,22 @@ def missing_units(
     sample_ids: Sequence[str],
     versions: Mapping[str, int | None],
     existing: Collection[tuple[str, int, str]],
+    formats: Sequence[str],
 ) -> list[Unit]:
-    """The units no stored row holds yet, in sample order, then format order.
+    """The units in formats no stored row holds yet, in sample order, then format order.
 
     versions is each article's stored version, the one a run is fixed to. An
     article whose version is unknown gets no unit: nothing is requested
-    without a version. A row of another version does not count.
+    without a version. A row of another version does not count. formats has no
+    default: an article does not need every format, and which ones it needs is
+    for the caller to say.
     """
     units: list[Unit] = []
     for arxiv_id in sample_ids:
         version = versions.get(arxiv_id)
         if version is None:
             continue
-        for fmt in FORMATS:
+        for fmt in formats:
             if (arxiv_id, version, fmt) not in existing:
                 units.append(Unit(arxiv_id=arxiv_id, version=version, format=fmt))
     return units

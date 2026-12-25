@@ -1,6 +1,7 @@
 """Measure text extraction on the full-text sample and write the eye-review files.
 
-From the repo root, once scripts.fetch_fulltext has stored every unit:
+From the repo root, once scripts.fetch_fulltext --every-format has stored the
+sample:
     python -m scripts.measure_text_extraction --review-dir ../v5.3-review
 
 Every article of the sample gets its text from extract_article_text, as the
@@ -174,11 +175,12 @@ async def main() -> int:
         versions = await repository.fetch_versions(sample_ids)
         unresolved = [arxiv_id for arxiv_id in sample_ids if versions.get(arxiv_id) is None]
         existing = await repository.fetch_snapshot_keys(sample_ids)
-        missing = missing_units(sample_ids, versions, existing)
+        missing = missing_units(sample_ids, versions, existing, ("html", "pdf"))
         if unresolved or missing:
             logger.error(
                 "Not ready: articles without a version %d, units not stored %d. Run "
-                "python -m scripts.fetch_fulltext until it completes, then this again.",
+                "python -m scripts.fetch_fulltext --every-format until it completes, "
+                "then this again.",
                 len(unresolved),
                 len(missing),
             )

@@ -306,7 +306,7 @@ billed. On the direct path no cost is reported, and the column stays empty.
 
 ## Full-Text Acquisition
 
-The raw full text of a sample of the corpus — 100 articles drawn with a fixed seed, plus the known-item targets — is fetched from `export.arxiv.org` and stored in `article_snapshots`, never in the repository. The steps, in order:
+The raw full text of a sample of the corpus — 100 articles drawn with a fixed seed, plus the known-item targets, or as many as `--size` says — is fetched from `export.arxiv.org` and stored in `article_snapshots`, never in the repository. An article's text comes from its HTML, so a run stores the HTML first and then fetches the PDF only where the HTML gives no text: arXiv has none, or extraction turns the page down. The steps, in order:
 
 ```bash
 python -m scripts.resolve_article_versions --plan    # articles without a version; no network, no writes
@@ -315,9 +315,10 @@ python -m scripts.backfill_embeddings                # re-embed the titles and a
 python -m scripts.export_corpus_snapshot evaluation/corpus_<date>.tsv
 python -m scripts.fetch_fulltext --plan              # what a run would request; no network, no writes
 python -m scripts.fetch_fulltext                     # fetch; run it again to resume
+python -m scripts.fetch_fulltext --every-format      # HTML, PDF and e-print of every article, for the measurements below
 ```
 
-`resolve_article_versions --add <id> ...` adds articles by id. Resolving a version rewrites the row's title and abstract from the same API entry, so the backfill has to follow it: a vector computed from the old text no longer matches the row. Every request waits at least three seconds after the previous one started, on one connection, so the number of requests bounds a run's length from below; the sample's 309 units took 25 minutes. A run that stops — on a `403`, on a `Retry-After` above five minutes, or by interruption — keeps what it stored, and the same command fetches only what is missing. A `404` is stored as an answer (`not_available`); a unit that failed for another reason leaves no row and is tried again. What was stored, by format:
+`resolve_article_versions --add <id> ...` adds articles by id. Resolving a version rewrites the row's title and abstract from the same API entry, so the backfill has to follow it: a vector computed from the old text no longer matches the row. Every request waits at least three seconds after the previous one started, on one connection, so the number of requests bounds a run's length from below; the sample's 309 units, in every format, took 25 minutes. A run that stops — on a `403`, on a `Retry-After` above five minutes, or by interruption — keeps what it stored, and the same command fetches only what is missing. A `404` is stored as an answer (`not_available`); a unit that failed for another reason leaves no row and is tried again. What was stored, by format:
 
 ```sql
 SELECT format, outcome, count(*), pg_size_pretty(sum(octet_length(content)))
@@ -330,7 +331,7 @@ arXiv does not grant the right to redistribute its articles, so the content stay
 
 ### Text extraction
 
-An article version's text comes from its stored HTML, LaTeXML's conversion of the source, or from its PDF when the HTML is missing, unusable or rejected by R1; `indexing/article_text.py` makes the choice and says why. The text is a list of blocks, each with its kind, its section path and an anchor that links back to its place on arXiv. Text a reader cannot see is left out of the blocks and recorded. Once every unit of the sample is stored, the measurement runs on the same sample:
+An article version's text comes from its stored HTML, LaTeXML's conversion of the source, or from its PDF when the HTML is missing, unusable or rejected by R1; `indexing/article_text.py` makes the choice and says why. The text is a list of blocks, each with its kind, its section path and an anchor that links back to its place on arXiv. Text a reader cannot see is left out of the blocks and recorded. Once `fetch_fulltext --every-format` has stored the sample, the measurement runs on it:
 
 ```bash
 python -m scripts.measure_text_extraction --review-dir ../v5.3-review

@@ -8,6 +8,7 @@ import pytest
 
 from indexing.acquisition_policy import (
     BASE_DELAY_SECONDS,
+    FORMATS,
     MAX_ATTEMPTS,
     MAX_RETRY_AFTER_SECONDS,
     Action,
@@ -125,12 +126,18 @@ def test_only_the_units_of_the_stored_version_not_yet_held_are_missing():
     three units stored; 2607.21861's stored row is of v1 while v2 is the one
     fixed, so it does not count; 2608.00912 has no version, so no unit. The
     order is the sample's, then the formats'."""
-    assert missing_units(SAMPLE, VERSIONS, EXISTING) == [
+    assert missing_units(SAMPLE, VERSIONS, EXISTING, FORMATS) == [
         Unit("2608.01247", 1, "source"),
         Unit("2607.21861", 2, "html"),
         Unit("2607.21861", 2, "pdf"),
         Unit("2607.21861", 2, "source"),
     ]
+
+
+def test_a_format_that_was_not_asked_for_is_not_missing():
+    """2608.01247 has no source row, and nothing here wants one: only the PDF
+    of 2607.21861 is missing."""
+    assert missing_units(SAMPLE, VERSIONS, EXISTING, ("pdf",)) == [Unit("2607.21861", 2, "pdf")]
 
 
 # Answers with and without a body. A body only decides a 200: the other

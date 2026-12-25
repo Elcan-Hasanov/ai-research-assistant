@@ -1,4 +1,5 @@
-"""resolve_versions and acquire against the test database and a scripted arXiv.
+"""resolve_versions and the two acquire functions, against the test database
+and a scripted arXiv.
 
 The database is the real test database, inside the transaction db_conn rolls
 back after each test. arXiv is a ScriptedArxiv behind a MockTransport and the
@@ -8,6 +9,7 @@ and a test can read every address it asked for.
 
 import hashlib
 import logging
+from collections import Counter
 from datetime import datetime, timezone
 
 import asyncpg
@@ -23,12 +25,13 @@ from indexing.acquisition_fetcher import (
     RunStopped,
     SnapshotOutcome,
     acquire,
+    acquire_text_sources,
     create_client,
     resolve_versions,
 )
 from indexing.acquisition_policy import MAX_ATTEMPTS, Unit
 from tests.conftest import FakeTime, ScriptedArxiv, api_entry, api_feed, raising, responding
-from tests.factories import insert_article, insert_snapshot
+from tests.factories import STORED_CONTENT, insert_article, insert_snapshot
 
 pytestmark = pytest.mark.db
 
@@ -255,6 +258,145 @@ async def test_any_other_error_ends_the_run_with_that_error(db_conn, repository)
 
     with pytest.raises(RuntimeError):
         await acquire(repository, _fetcher_for(arxiv), [ARTICLE])
+
+
+# ============================================================================
+# acquire_text_sources
+# ============================================================================
+
+USABLE = b"a page that gives text"
+UNUSABLE = b"a page that gives no text"
+
+
+def _rejection(html: bytes | None, abstract: str) -> tuple[str, ...]:
+    """html_rejection's contract on made-up pages: only UNUSABLE is turned down."""
+    if html is None:
+        return ("no html",)
+    return ("no blocks",) if html == UNUSABLE else ()
+
+
+async def test_a_pdf_is_fetched_only_where_the_html_gives_no_text(db_conn, repository):
+    """Three articles: a usable page, no HTML, and a page extraction turns
+    down. Every HTML is asked for first, then the PDFs of the last two; the
+    e-print is never asked for. The summary counts both rounds and says why
+    each PDF was needed."""
+    for number in (1, 2, 3):
+        await insert_article(db_conn, f"9999.0000{number}", "A title", version=number)
+    arxiv = ScriptedArxiv(
+        responding(200, content=USABLE),
+        responding(404),
+        responding(200, content=UNUSABLE),
+        responding(200, content=b"synthetic pdf"),
+        responding(200, content=b"synthetic pdf"),
+    )
+
+    summary = await acquire_text_sources(
+        repository,
+        _fetcher_for(arxiv),
+        ["9999.00001", "9999.00002", "9999.00003"],
+        _rejection,
+    )
+
+    assert arxiv.urls == [
+        "https://export.arxiv.org/html/9999.00001v1",
+        "https://export.arxiv.org/html/9999.00002v2",
+        "https://export.arxiv.org/html/9999.00003v3",
+        "https://export.arxiv.org/pdf/9999.00002v2",
+        "https://export.arxiv.org/pdf/9999.00003v3",
+    ]
+    assert summary == AcquisitionSummary(
+        sample_size=3,
+        planned_units=5,
+        stored={SnapshotOutcome.OK: 4, SnapshotOutcome.NOT_AVAILABLE: 1},
+        pdf_reasons=Counter({"no html": 1, "no blocks": 1}),
+    )
+    assert summary.complete is True
+    assert await _snapshot_keys(db_conn, "9999.00001") == {(1, "html")}
+
+
+async def test_a_later_run_fetches_the_pdf_the_rules_now_need(db_conn, repository):
+    """Both pages were stored by an earlier run, under rules that took them.
+    The rules have changed and turn both down. 9999.00001 has no PDF yet, and
+    that is the one request; 9999.00002 has one, so its page is not even read.
+    Each page is judged with its own article's abstract."""
+    await insert_article(db_conn, "9999.00001", "First", summary="The first abstract.", version=1)
+    await insert_article(db_conn, "9999.00002", "Second", summary="The second.", version=1)
+    await insert_snapshot(db_conn, "9999.00001", 1, "html")
+    await insert_snapshot(db_conn, "9999.00002", 1, "html")
+    await insert_snapshot(db_conn, "9999.00002", 1, "pdf")
+    arxiv = ScriptedArxiv(responding(200, content=b"synthetic pdf"))
+    asked = []
+
+    def stricter(html, abstract):
+        asked.append((html, abstract))
+        return ("abstract not found",)
+
+    summary = await acquire_text_sources(
+        repository, _fetcher_for(arxiv), ["9999.00001", "9999.00002"], stricter
+    )
+
+    assert asked == [(STORED_CONTENT, "The first abstract.")]
+    assert arxiv.urls == ["https://export.arxiv.org/pdf/9999.00001v1"]
+    assert summary.complete is True
+
+
+async def test_an_html_left_for_the_next_run_is_not_replaced_by_the_pdf(db_conn, repository):
+    """No answer about the HTML is not the answer that there is none: the
+    article waits for the next run, and the run says it is not complete."""
+    await insert_article(db_conn, ARTICLE, "A title", version=2)
+    arxiv = ScriptedArxiv(*[raising(httpx.ConnectTimeout)] * MAX_ATTEMPTS)
+
+    summary = await acquire_text_sources(repository, _fetcher_for(arxiv), [ARTICLE], _rejection)
+
+    assert summary == AcquisitionSummary(
+        sample_size=1, planned_units=1, skipped_units=[Unit(ARTICLE, 2, "html")]
+    )
+    assert summary.complete is False
+    assert await _snapshot_keys(db_conn, ARTICLE) == set()
+
+
+async def test_a_page_the_rules_fail_on_does_not_end_the_run(db_conn, repository, caplog):
+    """An unexpected error on one page is logged and counted, its PDF is
+    fetched, and the next page is still read."""
+    await insert_article(db_conn, "9999.00001", "A title", version=1)
+    await insert_article(db_conn, "9999.00002", "A title", version=1)
+    arxiv = ScriptedArxiv(
+        responding(200, content=b"odd"),
+        responding(200, content=UNUSABLE),
+        responding(200, content=b"synthetic pdf"),
+        responding(200, content=b"synthetic pdf"),
+    )
+
+    def fails_on_the_odd_page(html, abstract):
+        if html == b"odd":
+            raise RecursionError("too deep")
+        return _rejection(html, abstract)
+
+    with caplog.at_level(logging.WARNING, logger="indexing.acquisition_fetcher"):
+        summary = await acquire_text_sources(
+            repository, _fetcher_for(arxiv), ["9999.00001", "9999.00002"], fails_on_the_odd_page
+        )
+
+    assert summary.pdf_reasons == Counter({"extraction failed: RecursionError": 1, "no blocks": 1})
+    assert summary.complete is True
+    assert await _snapshot_keys(db_conn, "9999.00001") == {(1, "html"), (1, "pdf")}
+    assert [record.getMessage() for record in caplog.records] == [
+        "9999.00001 v1: extraction failed: RecursionError: too deep"
+    ]
+
+
+async def test_a_refusal_among_the_pdfs_keeps_the_pages_already_stored(db_conn, repository):
+    """arXiv refuses the PDF. The run ends quietly with the reason, as acquire
+    does, and the next run starts from the stored answer about the HTML."""
+    await insert_article(db_conn, ARTICLE, "A title", version=2)
+    arxiv = ScriptedArxiv(responding(404), responding(403))
+
+    summary = await acquire_text_sources(repository, _fetcher_for(arxiv), [ARTICLE], _rejection)
+
+    assert summary.stopped == (
+        "https://export.arxiv.org/pdf/9999.00001v2: HTTP 403, Retry-After None"
+    )
+    assert await _snapshot_keys(db_conn, ARTICLE) == {(2, "html")}
 
 
 # ============================================================================

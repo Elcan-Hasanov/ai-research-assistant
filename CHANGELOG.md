@@ -19,20 +19,23 @@ it, and the chunks cut from that text. The decisions behind them are in
 
 ### Added
 
-- `scripts/fetch_fulltext.py`: fetches the HTML, PDF and e-print source of a
-  reproducible sample — 100 articles drawn with a fixed seed, plus the
-  known-item targets the draw did not pick — from `export.arxiv.org`, at each
-  article's versioned address, and stores arXiv's answer for every unit.
-  Running it again fetches only the units no stored row holds. `--plan` says
-  what a run would request, without network or writes
+- `scripts/fetch_fulltext.py`: fetches the raw full text of a reproducible
+  sample — 100 articles drawn with a fixed seed, plus the known-item targets
+  the draw did not pick, or as many as `--size` says — from
+  `export.arxiv.org`, at each article's versioned address, and stores arXiv's
+  answer for every unit: the HTML, and the PDF only where the HTML gives no
+  text. Running it again fetches only what no stored row holds.
+  `--every-format` fetches the HTML, PDF and e-print source of every article,
+  and `--plan` says what a run would request, without network or writes
 - `indexing/acquisition_policy.py`: the rules of acquisition, without I/O —
   which articles, which of their units are missing, what an answer from arXiv
   means, and how long to wait before trying a unit again
 - `indexing/acquisition_fetcher.py`: `PoliteGate`, the one schedule every
   request of a run goes through (one at a time, at least three seconds
   between starts, none before a `Retry-After` has passed); `Fetcher`, which
-  requests units and API entries through it; `resolve_versions` and
-  `acquire`, the two parts of a run; and `create_client`, the run's one HTTP
+  requests units and API entries through it; `resolve_versions`, and the two
+  kinds of run, `acquire_text_sources` (what the text needs) and `acquire`
+  (every format); and `create_client`, the run's one HTTP
   client, with an identifying User-Agent, a 5 s connect and 30 s read
   timeout, one connection and redirects followed
 - `scripts/resolve_article_versions.py`: fixes the latest version of every
@@ -76,7 +79,8 @@ it, and the chunks cut from that text. The decisions behind them are in
   cannot see
 - `indexing/article_text.py`: `extract_article_text`, which takes an article
   version's text from its HTML or, when the HTML is missing, unusable or
-  rejected by R1, from its PDF, and says why
+  rejected by R1, from its PDF, and says why; and `html_rejection`, the same
+  rules for deciding which PDFs are fetched
 - `indexing/extraction_measurement.py`: the measurement's rules without I/O
   — line-end splits judged by the article's HTML, the hyphen verdict, the
   strata and order of the eye review, and the guard on its directory

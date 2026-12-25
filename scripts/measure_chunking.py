@@ -1,6 +1,7 @@
 """Measure chunking on the full-text sample.
 
-From the repo root, once scripts.fetch_fulltext has stored every unit, twice:
+From the repo root, once scripts.fetch_fulltext --every-format has stored the
+sample, twice:
     python -m scripts.measure_chunking --review-dir ../v5.4-review/run1
     python -m scripts.measure_chunking --review-dir ../v5.4-review/run2
 
@@ -94,11 +95,12 @@ async def main() -> int:
         versions = await repository.fetch_versions(corpus_ids)
         unresolved = [arxiv_id for arxiv_id in sample_ids if versions.get(arxiv_id) is None]
         existing = await repository.fetch_snapshot_keys(sample_ids)
-        missing = missing_units(sample_ids, versions, existing)
+        missing = missing_units(sample_ids, versions, existing, ("html", "pdf"))
         if unresolved or missing:
             logger.error(
                 "Not ready: articles without a version %d, units not stored %d. Run "
-                "python -m scripts.fetch_fulltext until it completes, then this again.",
+                "python -m scripts.fetch_fulltext --every-format until it completes, "
+                "then this again.",
                 len(unresolved),
                 len(missing),
             )

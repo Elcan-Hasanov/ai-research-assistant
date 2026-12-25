@@ -62,6 +62,16 @@ def abstract_found_share(abstract: str, extraction: Extraction) -> float:
     return len(wanted & found) / len(wanted)
 
 
+def html_rejection(html: bytes | None, abstract: str) -> tuple[str, ...]:
+    """Why an article's text cannot come from its HTML; empty when it can.
+
+    Acquisition asks this before it fetches a PDF. The answer is
+    extract_article_text's own, so what is fetched and what is read follow
+    one set of rules.
+    """
+    return extract_article_text(html, None, abstract).html_rejected
+
+
 def extract_article_text(
     html: bytes | None, pdf: bytes | None, abstract: str
 ) -> ArticleText:

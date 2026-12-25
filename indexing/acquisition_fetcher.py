@@ -12,7 +12,8 @@ import hashlib
 import logging
 import math
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections import Counter
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -22,7 +23,14 @@ from bs4 import BeautifulSoup
 
 from app import __version__
 from app.repositories.article_repository import ArticleRepository
-from indexing.acquisition_policy import Action, Unit, decide_action, missing_units, retry_delay
+from indexing.acquisition_policy import (
+    FORMATS,
+    Action,
+    Unit,
+    decide_action,
+    missing_units,
+    retry_delay,
+)
 from indexing.arxiv_client import ArxivClient
 
 logger = logging.getLogger(__name__)
@@ -51,6 +59,9 @@ USER_AGENT = (
     f"ai-research-assistant/{__version__} "
     "(+https://github.com/Elcan-Hasanov/ai-research-assistant)"
 )
+
+# How many stored pages acquire_text_sources reads between two progress lines.
+PAGES_PER_PROGRESS_LINE = 500
 
 # A 2.5 MB PDF arrives in pieces; the read timeout bounds the silence between
 # them, not the whole download.
@@ -276,7 +287,11 @@ class Fetcher:
 
 @dataclass
 class AcquisitionSummary:
-    """What one run did. A run is complete when nothing is left for the next one."""
+    """What one run did. A run is complete when nothing is left for the next one.
+
+    pdf_reasons counts why PDFs were asked for, by the reasons html_rejection
+    gives; only acquire_text_sources fills it.
+    """
 
     sample_size: int
     resolved: int = 0
@@ -286,6 +301,7 @@ class AcquisitionSummary:
         default_factory=lambda: {outcome: 0 for outcome in SnapshotOutcome}
     )
     skipped_units: list[Unit] = field(default_factory=list)
+    pdf_reasons: Counter[str] = field(default_factory=Counter)
     stopped: str | None = None
 
     @property
@@ -323,7 +339,7 @@ async def resolve_versions(
 async def acquire(
     repository: ArticleRepository, fetcher: Fetcher, sample_ids: Sequence[str]
 ) -> AcquisitionSummary:
-    """Fetch every unit of the sample that no stored row holds yet.
+    """Fetch every format of every article that no stored row holds yet.
 
     An article's version is resolved once, when its row has none, and the
     row is refreshed in place from the same API entry. After that the stored
@@ -332,33 +348,123 @@ async def acquire(
     """
     summary = AcquisitionSummary(sample_size=len(sample_ids))
     try:
-        versions = await repository.fetch_versions(list(sample_ids))
-        to_resolve = [arxiv_id for arxiv_id in sample_ids if versions.get(arxiv_id) is None]
-        if to_resolve:
-            logger.info("Resolving the version of %d articles from the API", len(to_resolve))
-            resolved = await resolve_versions(repository, fetcher, to_resolve)
-            versions.update(resolved)
-            summary.resolved = len(resolved)
-        summary.unresolved = [arxiv_id for arxiv_id in sample_ids if versions.get(arxiv_id) is None]
-
+        versions = await _fixed_versions(repository, fetcher, sample_ids, summary)
         existing = await repository.fetch_snapshot_keys(list(sample_ids))
-        units = missing_units(sample_ids, versions, existing)
-        summary.planned_units = len(units)
-        logger.info("%d units to fetch", len(units))
-        for number, unit in enumerate(units, start=1):
-            row = await fetcher.fetch_snapshot(unit)
-            if row is None:
-                summary.skipped_units.append(unit)
-                result = "skipped"
-            else:
-                await repository.insert_snapshot(**row)
-                summary.stored[row["outcome"]] += 1
-                result = row["outcome"].value
-            logger.info(
-                "%d/%d %s v%d %s: %s",
-                number, len(units), unit.arxiv_id, unit.version, unit.format, result,
-            )
+        units = missing_units(sample_ids, versions, existing, FORMATS)
+        await _store_units(repository, fetcher, units, summary)
     except RunStopped as exc:
         summary.stopped = str(exc)
         logger.error("Run stopped: %s", exc)
     return summary
+
+
+async def acquire_text_sources(
+    repository: ArticleRepository,
+    fetcher: Fetcher,
+    article_ids: Sequence[str],
+    html_rejection: Callable[[bytes | None, str], tuple[str, ...]],
+) -> AcquisitionSummary:
+    """Fetch what each article's text needs: the HTML, and the PDF only where
+    the HTML gives no text.
+
+    Every missing HTML comes first. Then html_rejection is asked about each
+    article that has an HTML row and no PDF row, and the PDF is fetched where
+    it names a reason. The rules are the extraction's, handed in by the
+    caller, and they are asked again in every run: after they change, the
+    same command fetches the PDFs they now need. An article whose HTML was
+    left for the next run is not asked about. Versions and RunStopped are
+    treated as in acquire.
+    """
+    summary = AcquisitionSummary(sample_size=len(article_ids))
+    try:
+        versions = await _fixed_versions(repository, fetcher, article_ids, summary)
+        existing = await repository.fetch_snapshot_keys(list(article_ids))
+        pages = missing_units(article_ids, versions, existing, ("html",))
+        await _store_units(repository, fetcher, pages, summary)
+
+        pdfs = await _needed_pdfs(repository, article_ids, versions, html_rejection, summary)
+        await _store_units(repository, fetcher, pdfs, summary)
+    except RunStopped as exc:
+        summary.stopped = str(exc)
+        logger.error("Run stopped: %s", exc)
+    return summary
+
+
+async def _fixed_versions(
+    repository: ArticleRepository,
+    fetcher: Fetcher,
+    arxiv_ids: Sequence[str],
+    summary: AcquisitionSummary,
+) -> dict[str, int | None]:
+    """Each article's version, resolved from the API where its row has none."""
+    versions = await repository.fetch_versions(list(arxiv_ids))
+    to_resolve = [arxiv_id for arxiv_id in arxiv_ids if versions.get(arxiv_id) is None]
+    if to_resolve:
+        logger.info("Resolving the version of %d articles from the API", len(to_resolve))
+        resolved = await resolve_versions(repository, fetcher, to_resolve)
+        versions.update(resolved)
+        summary.resolved = len(resolved)
+    summary.unresolved = [arxiv_id for arxiv_id in arxiv_ids if versions.get(arxiv_id) is None]
+    return versions
+
+
+async def _store_units(
+    repository: ArticleRepository,
+    fetcher: Fetcher,
+    units: Sequence[Unit],
+    summary: AcquisitionSummary,
+) -> None:
+    """Fetch the units one after another, each stored as its answer arrives."""
+    summary.planned_units += len(units)
+    logger.info("%d units to fetch", len(units))
+    for number, unit in enumerate(units, start=1):
+        row = await fetcher.fetch_snapshot(unit)
+        if row is None:
+            summary.skipped_units.append(unit)
+            result = "skipped"
+        else:
+            await repository.insert_snapshot(**row)
+            summary.stored[row["outcome"]] += 1
+            result = row["outcome"].value
+        logger.info(
+            "%d/%d %s v%d %s: %s",
+            number, len(units), unit.arxiv_id, unit.version, unit.format, result,
+        )
+
+
+async def _needed_pdfs(
+    repository: ArticleRepository,
+    article_ids: Sequence[str],
+    versions: Mapping[str, int | None],
+    html_rejection: Callable[[bytes | None, str], tuple[str, ...]],
+    summary: AcquisitionSummary,
+) -> list[Unit]:
+    """The missing PDFs of the articles whose stored HTML gives no text.
+
+    A page html_rejection fails on is recorded like any other reason, and its
+    PDF is fetched: one odd page must not end a run of hours.
+    """
+    existing = await repository.fetch_snapshot_keys(list(article_ids))
+    candidates = [
+        unit
+        for unit in missing_units(article_ids, versions, existing, ("pdf",))
+        if (unit.arxiv_id, unit.version, "html") in existing
+    ]
+    logger.info("%d stored pages to read before any PDF is asked for", len(candidates))
+    needed = []
+    for number, unit in enumerate(candidates, start=1):
+        html = await repository.fetch_snapshot_content(unit.arxiv_id, unit.version, "html")
+        abstract = (await repository.get_by_arxiv_id(unit.arxiv_id))["summary"]
+        try:
+            reasons = html_rejection(html, abstract)
+        except Exception as exc:
+            reasons = (f"extraction failed: {type(exc).__name__}",)
+            logger.warning("%s v%d: %s: %s", unit.arxiv_id, unit.version, reasons[0], exc)
+        if reasons:
+            needed.append(unit)
+            summary.pdf_reasons.update(reasons)
+            if html is not None:
+                logger.info("%s v%d needs its PDF: %s", unit.arxiv_id, unit.version, reasons)
+        if number % PAGES_PER_PROGRESS_LINE == 0:
+            logger.info("%d/%d pages read, %d PDFs needed", number, len(candidates), len(needed))
+    return needed

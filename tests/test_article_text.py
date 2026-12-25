@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfWriter
 
-from indexing.article_text import ArticleText, extract_article_text
+from indexing.article_text import ArticleText, extract_article_text, html_rejection
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -92,6 +92,29 @@ def test_extract_article_text_falls_to_the_pdf_and_says_why(html, abstract, reje
 
     assert (result.source, result.html_rejected) == ("pdf", rejected)
     assert result.extraction is not None
+
+
+@pytest.mark.parametrize(
+    ("html", "abstract", "reasons"),
+    [
+        (page("abstract", "para1"), "abstract", ()),
+        (None, "abstract", ("no html",)),
+        (EMPTY_ARTICLE, "abstract", ("no blocks",)),
+        (
+            page("A", ERROR_PARAGRAPH, ERROR_PARAGRAPH),
+            "A B C D E",
+            ("too many errors", "abstract not found"),
+        ),
+    ],
+    ids=["usable-page", "no-html", "no-blocks", "both-r1-signals"],
+)
+def test_html_rejection_names_extraction_s_reasons_and_none_for_a_usable_page(
+    html, abstract, reasons
+):
+    """Acquisition fetches a PDF exactly when this is not empty, so it has to
+    agree with where extraction takes the text from."""
+    assert html_rejection(html, abstract) == reasons
+    assert (extract_article_text(html, PDF, abstract).source == "html") is (reasons == ())
 
 
 @pytest.mark.parametrize(
